@@ -140,22 +140,38 @@ async function handleTicketClosureCallback(
     env: BotEnv,
     callback: NonNullable<TelegramUpdate["callback_query"]>,
 ) {
-    const match = /^tc:(\d+):([a-f0-9-]{36}):(yes|no)$/.exec(callback.data ?? "")
-        ?? /^ticket_closed:(\d+):(yes|no)$/.exec(callback.data ?? "");
-    if (!match) return false;
+    // Old Telegram messages can outlive bot deployments. Parse the action and
+    // ticket reference independently of the callback prefix; ownership,
+    // current status, and confirmation-token checks below still gate changes.
+    const callbackParts = (callback.data ?? "").split(":");
+    const decisionPart = callbackParts[callbackParts.length - 1];
+    if (callbackParts.length < 3 || (decisionPart !== "yes" && decisionPart !== "no")) {
+        return false;
+    }
+    let ticketReferenceIndex = -1;
+    for (let index = callbackParts.length - 2; index >= 0; index -= 1) {
+        if (/^\d+$/.test(callbackParts[index]) || /^REQ-[A-Z0-9]+$/i.test(callbackParts[index])) {
+            ticketReferenceIndex = index;
+            break;
+        }
+    }
+    if (ticketReferenceIndex < 0) return false;
+    const ticketReference = callbackParts[ticketReferenceIndex];
+    const ticketId = /^\d+$/.test(ticketReference) ? Number(ticketReference) : null;
+    const publicId = ticketId === null ? ticketReference.toUpperCase() : null;
+    const closureToken = ticketReferenceIndex + 1 < callbackParts.length - 1
+        ? callbackParts[ticketReferenceIndex + 1]
+        : null;
+    const decision = decisionPart as "yes" | "no";
     if (!callback.message || callback.message.chat.type !== "private") {
         return true;
     }
 
-    const isLegacyCallback = match.length === 3;
-    const ticketId = Number(match[1]);
-    const closureToken = isLegacyCallback ? null : match[2];
-    const decision = (isLegacyCallback ? match[2] : match[3]) as "yes" | "no";
     const telegramUserId = String(callback.from.id);
     const ticket = await env.DB.prepare(`
         SELECT id, public_id, employee, status, initiator_acceptance, closure_confirmation_token
         FROM tickets
-        WHERE id = ? AND (
+        WHERE (id = ? OR public_id = ?) AND (
             telegram_user_id = ? OR
             (telegram_user_id IS NULL AND (
                 employee_telegram_id = ? OR employee_telegram_id = ? OR
@@ -164,6 +180,7 @@ async function handleTicketClosureCallback(
         )
     `).bind(
         ticketId,
+        publicId,
         telegramUserId,
         `ID: ${telegramUserId}`,
         `Идентификатор: ${telegramUserId}`,
