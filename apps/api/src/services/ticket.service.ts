@@ -302,7 +302,19 @@ authorName = "ИТ-поддержка",
     )
     .run();
 
-    if (current.status !== nextStatus) {
+    // Two near-simultaneous saves can both read the ticket as not closed.
+    // The UPDATE only writes a closure token for the first one; use the
+    // persisted token as the atomic winner check before creating the event or
+    // sending Telegram confirmation. This prevents duplicate prompts whose
+    // buttons carry a token that was immediately replaced.
+    const closureTransitionApplied = nextClosureToken !== null
+        && (await env.DB.prepare(`
+            SELECT 1 AS applied
+            FROM tickets
+            WHERE id = ? AND closure_confirmation_token = ?
+        `).bind(id, nextClosureToken).first<{ applied: number }>())?.applied === 1;
+
+    if (current.status !== nextStatus && (nextStatus !== "Closed" || closureTransitionApplied)) {
         await createTicketEvent(env, id, "status_changed", nextStatus, authorName, current.status);
     }
 
@@ -318,7 +330,7 @@ authorName = "ИТ-поддержка",
         await createTicketEvent(env, id, "it_comment_changed", nextComment || "Комментарий удалён", authorName, current.it_comment || "Комментарий отсутствовал");
     }
 
-    if (current.status !== "Closed" && nextStatus === "Closed") {
+    if (closureTransitionApplied) {
         await notifyEmployeeToConfirmClosure(env, {
             id,
             public_id: current.public_id,
