@@ -140,30 +140,22 @@ async function handleTicketClosureCallback(
     env: BotEnv,
     callback: NonNullable<TelegramUpdate["callback_query"]>,
 ) {
-    // Button payloads from older bot/API deployments used different prefixes and token formats.
-    // Only accept a clear yes/no action with a ticket reference; ownership and stored token are checked below.
-    const parts = (callback.data ?? "").split(":");
-    if (parts.join(":").length > 64) return false;
-    const lastPart = parts[parts.length - 1];
-    if (lastPart !== "yes" && lastPart !== "no") return false;
-    const ticketReferenceIndex = parts.findIndex((part, index) =>
-        index < parts.length - 1 && (/^\d+$/.test(part) || /^REQ-[A-Z0-9]+$/i.test(part)),
-    );
-    if (ticketReferenceIndex < 0) return false;
+    const match = /^tc:(\d+):([a-f0-9-]{36}):(yes|no)$/.exec(callback.data ?? "")
+        ?? /^ticket_closed:(\d+):(yes|no)$/.exec(callback.data ?? "");
+    if (!match) return false;
     if (!callback.message || callback.message.chat.type !== "private") {
         return true;
     }
 
-    const ticketReference = parts[ticketReferenceIndex];
-    const closureToken = ticketReferenceIndex + 2 < parts.length
-        ? parts[ticketReferenceIndex + 1]
-        : null;
-    const decision = lastPart as "yes" | "no";
+    const isLegacyCallback = match.length === 3;
+    const ticketId = Number(match[1]);
+    const closureToken = isLegacyCallback ? null : match[2];
+    const decision = (isLegacyCallback ? match[2] : match[3]) as "yes" | "no";
     const telegramUserId = String(callback.from.id);
     const ticket = await env.DB.prepare(`
         SELECT id, public_id, employee, status, initiator_acceptance, closure_confirmation_token
         FROM tickets
-        WHERE (id = ? OR public_id = ?) AND (
+        WHERE id = ? AND (
             telegram_user_id = ? OR
             (telegram_user_id IS NULL AND (
                 employee_telegram_id = ? OR employee_telegram_id = ? OR
@@ -171,8 +163,7 @@ async function handleTicketClosureCallback(
             ))
         )
     `).bind(
-        ticketReference,
-        ticketReference,
+        ticketId,
         telegramUserId,
         `ID: ${telegramUserId}`,
         `Идентификатор: ${telegramUserId}`,
@@ -212,8 +203,6 @@ async function handleTicketClosureCallback(
                     [{ text: "❌ Нет, проблема осталась", callback_data: `tc:${ticket.id}:${ticket.closure_confirmation_token}:no` }],
                 ] },
             );
-        } else {
-            await sendTelegramMessage(env.BOT_TOKEN, callback.message.chat.id, `Для заявки ${ticket.public_id} нет действующей кнопки подтверждения. Попросите специалиста повторно закрыть заявку.`);
         }
         return true;
     }
@@ -249,6 +238,23 @@ async function handleTicketClosureCallback(
             callback.message.message_id,
             senderName,
             confirmation,
+            ticket.id,
+            nextAcceptance,
+            closureToken,
+        ),
+        env.DB.prepare(`
+            INSERT INTO ticket_events (
+                ticket_id, event_type, old_value, new_value, author_name
+            )
+            SELECT ?, 'initiator_acceptance', 'pending', ?, ?
+            WHERE EXISTS (
+                SELECT 1 FROM tickets
+                WHERE id = ? AND initiator_acceptance = ? AND closure_confirmation_token IS ?
+            )
+        `).bind(
+            ticket.id,
+            nextAcceptance,
+            senderName,
             ticket.id,
             nextAcceptance,
             closureToken,

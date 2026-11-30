@@ -154,6 +154,11 @@ function ticketEventText(event: ApiTicketEvent) {
   if (event.event_type === "level_changed") return `Уровень изменён: ${event.old_value || "—"} → ${event.new_value || "—"}`;
   if (event.event_type === "comment_added") return "Добавлен комментарий IT";
   if (event.event_type === "it_comment_changed") return "Комментарий IT изменён";
+  if (event.event_type === "initiator_acceptance") {
+    return event.new_value === "accepted"
+      ? "Инициатор подтвердил, что проблема решена"
+      : "Инициатор сообщил, что проблема осталась";
+  }
   return event.event_type;
 }
 
