@@ -11,6 +11,7 @@ import ideas from "./routes/ideas";
 import comments from "./routes/comments";
 import users from "./routes/users";
 import ticketMessages from "./routes/ticket-messages";
+import integration from "./routes/integration";
 
 const app = new Hono<AppEnv>();
 
@@ -75,6 +76,7 @@ app.get("/health", (context) => {
 });
 
 app.route("/auth", auth);
+app.route("/integration", integration);
 
 app.route("/api/tickets", ticketMessages);
 app.route("/api/tickets", tickets);
