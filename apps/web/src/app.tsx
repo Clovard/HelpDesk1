@@ -498,6 +498,8 @@ function App() {
   const staffUser = getStaffUser();
   const [initialWorkspace] = useState(readSavedWorkspace);
   const [view, setView] = useState<View>(initialWorkspace.view);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [ticketView, setTicketView] = useState<TicketView>(initialWorkspace.ticketView);
   const [ideaView, setIdeaView] = useState<TicketView>(initialWorkspace.ideaView);
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -534,6 +536,22 @@ function App() {
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const unreadNotificationCount = notifications.reduce((count, item) => count + (item.unread ? 1 : 0), 0);
+
+  function chooseView(nextView: View) {
+    setView(nextView);
+    setMobileMenuOpen(false);
+  }
+
+  function toggleNavigation() {
+    if (window.matchMedia("(max-width: 760px)").matches) {
+      setMobileMenuOpen((open) => {
+        if (!open) setSidebarCollapsed(false);
+        return !open;
+      });
+    } else {
+      setSidebarCollapsed((collapsed) => !collapsed);
+    }
+  }
 
   function unlockAudio() {
     if (!audioContext.current && window.AudioContext) audioContext.current = new window.AudioContext();
@@ -1007,9 +1025,10 @@ function App() {
     panel === "exportTickets" ? "tickets" : panel === "exportIdeas" ? "ideas" : null;
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <button className="brand" onClick={() => setView("tickets")}>
+    <div className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${mobileMenuOpen ? " mobile-menu-open" : ""}`}>
+      {mobileMenuOpen && <button className="mobile-menu-backdrop" aria-label="Закрыть меню" onClick={() => setMobileMenuOpen(false)} />}
+      <aside className={`sidebar${mobileMenuOpen ? " sidebar-open" : ""}`}>
+        <button className="brand" onClick={() => chooseView("tickets")}>
           <span className="brand-logo">
             <img src="/ugli-logo.png" alt="" />
           </span>
@@ -1025,7 +1044,7 @@ function App() {
         <nav>
           <button
             className={view === "tickets" ? "nav-item active" : "nav-item"}
-            onClick={() => setView("tickets")}
+            onClick={() => chooseView("tickets")}
           >
             <Icon name="tickets" />
             <span>Заявки</span>
@@ -1033,14 +1052,14 @@ function App() {
           </button>
           <button
             className={view === "ideas" ? "nav-item active" : "nav-item"}
-            onClick={() => setView("ideas")}
+            onClick={() => chooseView("ideas")}
           >
             <Icon name="bulb" />
             <span>Идеи</span>
           </button>
           <button
             className={view === "messages" ? "nav-item active" : "nav-item"}
-            onClick={() => setView("messages")}
+            onClick={() => chooseView("messages")}
           >
             <Icon name="messages" />
             <span>Сообщения</span>
@@ -1050,7 +1069,7 @@ function App() {
         <nav>
           <button
             className={view === "settings" ? "nav-item active" : "nav-item"}
-            onClick={() => setView("settings")}
+            onClick={() => chooseView("settings")}
           >
             <Icon name="settings" />
             <span>Настройки</span>
@@ -1081,6 +1100,17 @@ function App() {
 
       <main className="main">
         <header className="topbar">
+          <button
+            className="navigation-toggle"
+            onClick={toggleNavigation}
+            aria-label={mobileMenuOpen ? "Закрыть меню" : sidebarCollapsed ? "Показать меню" : "Скрыть меню"}
+            aria-expanded={mobileMenuOpen || (!window.matchMedia("(max-width: 760px)").matches && !sidebarCollapsed)}
+            title={mobileMenuOpen ? "Закрыть меню" : sidebarCollapsed ? "Показать меню" : "Скрыть меню"}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
           {view !== "messages" && <div className="global-search">
             <Icon name="search" size={19} />
             <input

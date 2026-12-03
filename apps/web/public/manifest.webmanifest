@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Угли IT — Центр поддержки",
+  "short_name": "Угли IT",
+  "description": "Заявки и идеи — центр поддержки Угли IT",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f7fa",
+  "theme_color": "#242424",
+  "icons": [
+    { "src": "/pwa-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
