@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { authApi, getApiUrl, getStaffUser, helpdeskApi, normalizeTicketAssignee, saveApiUrl, ticketAssigneeForLevel, ticketLevelForAssignee, toApiStatus, toUiIdea, toUiTicket, type ApiTicketConversation, type ApiTicketEvent, type ApiTicketMessage } from "./api";
+import { authApi, getApiUrl, getStaffUser, helpdeskApi, normalizeTicketAssignee, saveApiUrl, ticketAssigneeForLevel, ticketLevelForAssignee, toApiStatus, toUiIdea, toUiTicket, type ApiTicketAttachment, type ApiTicketConversation, type ApiTicketEvent, type ApiTicketMessage } from "./api";
 
 type View = "tickets" | "ideas" | "messages" | "settings";
 type TicketView = "list" | "kanban";
@@ -1257,10 +1257,64 @@ function App() {
   );
 }
 
+function TicketAttachmentGallery({ ticketId, attachments, messageId }: {
+  ticketId: number;
+  attachments: ApiTicketAttachment[];
+  messageId: number | null;
+}) {
+  const files = attachments.filter((item) => item.ticket_message_id === messageId);
+  const fileSignature = files.map((item) => item.id).join(",");
+  const [media, setMedia] = useState<Record<number, { url?: string; error?: string }>>({});
+
+  useEffect(() => {
+    let active = true;
+    const urls: string[] = [];
+    setMedia({});
+    void Promise.all(files.map(async (file) => {
+      try {
+        const blob = await helpdeskApi.ticketAttachmentBlob(ticketId, file.id);
+        const url = URL.createObjectURL(blob);
+        if (active) {
+          urls.push(url);
+          setMedia((current) => ({ ...current, [file.id]: { url } }));
+        } else URL.revokeObjectURL(url);
+      } catch (error) {
+        if (active) setMedia((current) => ({ ...current, [file.id]: { error: error instanceof Error ? error.message : "Не удалось загрузить файл." } }));
+      }
+    }));
+    return () => {
+      active = false;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [ticketId, fileSignature]);
+
+  if (!files.length) return null;
+  return (
+    <div className="ticket-attachment-gallery" aria-label="Вложения">
+      {files.map((file) => {
+        const item = media[file.id];
+        const isImage = Boolean(file.content_type?.startsWith("image/"));
+        return item?.url && isImage ? (
+          <a key={file.id} className="ticket-attachment-image" href={item.url} target="_blank" rel="noreferrer" title={file.file_name}>
+            <img src={item.url} alt={file.file_name} loading="lazy" />
+          </a>
+        ) : item?.url ? (
+          <a key={file.id} className="ticket-attachment-file" href={item.url} download={file.file_name}>📎 {file.file_name}</a>
+        ) : item?.error ? (
+          <span key={file.id} className="ticket-attachment-error">{file.file_name}: {item.error}</span>
+        ) : (
+          <span key={file.id} className="ticket-attachment-file">Загружаем {file.file_name}…</span>
+        );
+      })}
+    </div>
+  );
+}
+
 function MessagesPage() {
   const [conversations, setConversations] = useState<ApiTicketConversation[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [messages, setMessages] = useState<ApiTicketMessage[]>([]);
+  const [attachments, setAttachments] = useState<ApiTicketAttachment[]>([]);
   const [search, setSearch] = useState("");
   const [listLoading, setListLoading] = useState(true);
   const [chatLoading, setChatLoading] = useState(false);
@@ -1298,19 +1352,25 @@ function MessagesPage() {
   useEffect(() => {
     if (selectedId === null) {
       setMessages([]);
+      setAttachments([]);
       return;
     }
     let active = true;
     setMessages([]);
+    setAttachments([]);
     setChatLoading(true);
     const refresh = async () => {
       try {
-        const result = await helpdeskApi.ticketMessages(selectedId);
+        const [result, attachmentList] = await Promise.all([
+          helpdeskApi.ticketMessages(selectedId),
+          helpdeskApi.ticketAttachments(selectedId),
+        ]);
         if (active) {
           setMessages((current) => current.length === result.length
             && current.every((message, index) => message.id === result[index].id && message.telegram_status === result[index].telegram_status)
             ? current
             : result);
+          setAttachments((current) => current.map((item) => item.id).join(",") === attachmentList.map((item) => item.id).join(",") ? current : attachmentList);
           setChatError("");
         }
       } catch (error) {
@@ -1425,6 +1485,7 @@ function MessagesPage() {
                   <p>{selected.problem}</p>
                 </div>
               </header>
+              <TicketAttachmentGallery ticketId={selected.id} attachments={attachments} messageId={null} />
               <div className="messenger-thread-messages ticket-chat-messages" aria-live="polite">
                 {chatLoading && <p className="ticket-chat-empty">Загружаем переписку…</p>}
                 {!chatLoading && !messages.length && <p className="ticket-chat-empty">Сообщений пока нет. Напишите сотруднику первое сообщение.</p>}
@@ -1432,6 +1493,7 @@ function MessagesPage() {
                   <article key={message.id} className={`ticket-chat-message ${message.sender_type === "support" ? "from-support" : "from-employee"}`}>
                     <div><strong>{message.sender_name}</strong><time>{formatTicketChatTime(message.created_at)}</time></div>
                     <p>{message.body}</p>
+                    <TicketAttachmentGallery ticketId={selected.id} attachments={attachments} messageId={message.id} />
                     {message.sender_type === "support" && message.telegram_status === "failed" && <small className="ticket-chat-delivery-error">Не доставлено в Telegram</small>}
                     {message.sender_type === "support" && message.telegram_status === "not_configured" && <small className="ticket-chat-delivery-error">API не настроен для отправки в Telegram</small>}
                   </article>
@@ -2652,6 +2714,7 @@ function TicketPanel({
 }) {
   const [draft, setDraft] = useState(ticket);
   const [messages, setMessages] = useState<ApiTicketMessage[]>([]);
+  const [attachments, setAttachments] = useState<ApiTicketAttachment[]>([]);
   const [events, setEvents] = useState<ApiTicketEvent[]>([]);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState("");
@@ -2669,12 +2732,16 @@ function TicketPanel({
     let active = true;
     const refreshMessages = async () => {
       try {
-        const result = await helpdeskApi.ticketMessages(ticket.id);
+        const [result, attachmentList] = await Promise.all([
+          helpdeskApi.ticketMessages(ticket.id),
+          helpdeskApi.ticketAttachments(ticket.id),
+        ]);
         if (active) {
           setMessages((current) => current.length === result.length
             && current.every((message, index) => message.id === result[index].id && message.telegram_status === result[index].telegram_status)
             ? current
             : result);
+          setAttachments((current) => current.map((item) => item.id).join(",") === attachmentList.map((item) => item.id).join(",") ? current : attachmentList);
           setChatError("");
         }
       } catch (error) {
@@ -2953,6 +3020,7 @@ function TicketPanel({
             {!ticket.telegramUserId && (
               <p className="ticket-chat-empty">Для этой заявки нет Telegram ID сотрудника, поэтому написать ему через бота нельзя.</p>
             )}
+            <TicketAttachmentGallery ticketId={ticket.id} attachments={attachments} messageId={null} />
             <div className="ticket-chat-messages" aria-live="polite">
               {chatLoading && <p className="ticket-chat-empty">Загружаем переписку…</p>}
               {!chatLoading && !messages.length && <p className="ticket-chat-empty">Сообщений пока нет. Напишите сотруднику первое сообщение.</p>}
@@ -2960,6 +3028,7 @@ function TicketPanel({
                 <article key={message.id} className={`ticket-chat-message ${message.sender_type === "support" ? "from-support" : "from-employee"}`}>
                   <div><strong>{message.sender_name}</strong><time>{formatTicketChatTime(message.created_at)}</time></div>
                   <p>{message.body}</p>
+                  <TicketAttachmentGallery ticketId={ticket.id} attachments={attachments} messageId={message.id} />
                   {message.sender_type === "support" && message.telegram_status === "failed" && <small className="ticket-chat-delivery-error">Не доставлено в Telegram</small>}
                   {message.sender_type === "support" && message.telegram_status === "not_configured" && <small className="ticket-chat-delivery-error">Добавьте BOT_TOKEN в Worker API для доставки</small>}
                 </article>

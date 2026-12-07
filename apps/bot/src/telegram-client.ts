@@ -9,14 +9,17 @@ export type TelegramMessage = {
     };
     text?: string;
     caption?: string;
-    photo?: Array<{ file_id: string; width: number; height: number; file_size?: number }>;
-    document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
+    photo?: Array<{ file_id: string; file_unique_id?: string; width: number; height: number; file_size?: number }>;
+    document?: { file_id: string; file_unique_id?: string; file_name?: string; mime_type?: string; file_size?: number };
 };
 
 export type TelegramAttachment = {
     kind: "photo" | "file";
     fileId: string;
+    fileUniqueId?: string;
     fileName: string;
+    contentType: string;
+    fileSize?: number;
     caption?: string;
 };
 
@@ -34,13 +37,16 @@ export type TelegramUpdate = {
 export function getTelegramAttachment(message: TelegramMessage): TelegramAttachment | null {
     if (message.photo?.length) {
         const photo = message.photo[message.photo.length - 1];
-        return { kind: "photo", fileId: photo.file_id, fileName: "Скриншот", caption: message.caption?.trim() || undefined };
+        return { kind: "photo", fileId: photo.file_id, fileUniqueId: photo.file_unique_id, fileName: "Скриншот.jpg", contentType: "image/jpeg", fileSize: photo.file_size, caption: message.caption?.trim() || undefined };
     }
     if (message.document) {
         return {
             kind: "file",
             fileId: message.document.file_id,
+            fileUniqueId: message.document.file_unique_id,
             fileName: message.document.file_name || "Файл",
+            contentType: message.document.mime_type || "application/octet-stream",
+            fileSize: message.document.file_size,
             caption: message.caption?.trim() || undefined,
         };
     }

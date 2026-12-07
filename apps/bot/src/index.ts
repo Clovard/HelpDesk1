@@ -90,12 +90,6 @@ export default {
         }
 
         const chatId = message.chat.id;
-        if (message.photo?.length || message.document) {
-            if (message.chat.type === "private") {
-                await sendTelegramMessage(env.BOT_TOKEN, chatId, "Приём фото и файлов временно отключён. Отправьте описание текстом.");
-            }
-            return new Response("OK");
-        }
         const text = message.text?.trim() ?? "";
         const normalized = text.toLocaleLowerCase("ru").replace(/[✅✖❌🛠💡📋]/gu, "").trim();
 
@@ -163,6 +157,11 @@ export default {
         }
 
         if (!text && !message.photo?.length && !message.document) return new Response("OK");
+
+        if (!text && (message.photo?.length || message.document)) {
+            await sendTelegramMessage(env.BOT_TOKEN, chatId, "Чтобы прикрепить скриншот, начните создание заявки и отправьте файл на шаге «Вложения».", getMainKeyboard());
+            return new Response("OK");
+        }
 
         await sendTelegramMessage(
         env.BOT_TOKEN,

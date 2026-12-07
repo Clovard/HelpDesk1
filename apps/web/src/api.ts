@@ -67,6 +67,16 @@ export type ApiTicketMessage = {
   created_at: string;
 };
 
+export type ApiTicketAttachment = {
+  id: number;
+  ticket_id: number;
+  ticket_message_id: number | null;
+  file_name: string;
+  content_type: string | null;
+  file_size: number | null;
+  created_at: string;
+};
+
 export type ApiTicketEvent = {
   id: number;
   ticket_id: number;
@@ -243,6 +253,27 @@ export const helpdeskApi = {
   async ticketMessages(id: number) {
     const result = await request<{ messages: ApiTicketMessage[] }>(`/api/tickets/${id}/messages`);
     return result.messages;
+  },
+  async ticketAttachments(id: number) {
+    const result = await request<{ attachments: ApiTicketAttachment[] }>(`/api/tickets/${id}/attachments`);
+    return result.attachments;
+  },
+  async ticketAttachmentBlob(ticketId: number, attachmentId: number) {
+    let response: Response;
+    try {
+      response = await fetch(`${getApiUrl()}/api/tickets/${ticketId}/attachments/${attachmentId}/file`, {
+        headers: getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {},
+      });
+    } catch {
+      throw new Error("Не удалось связаться с API для загрузки вложения.");
+    }
+    if (!response.ok) {
+      if (response.status === 401) clearAuthSession();
+      let error = "Не удалось загрузить вложение.";
+      try { error = String(((await response.json()) as { error?: string }).error || error); } catch { /* ignore non-JSON errors */ }
+      throw new Error(error);
+    }
+    return response.blob();
   },
   async ticketEvents(id: number) {
     const result = await request<{ events: ApiTicketEvent[] }>(`/api/tickets/${id}/events`);

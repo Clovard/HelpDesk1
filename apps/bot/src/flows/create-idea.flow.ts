@@ -1,11 +1,12 @@
 import { HelpdeskApiClient } from "../api-client";
 import { getChoiceKeyboard, getConfirmKeyboard, getMainKeyboard } from "../keyboards/main.keyboard";
-import { sendTelegramMessage, type TelegramMessage } from "../telegram-client";
+import { getTelegramAttachment, sendTelegramMessage, type TelegramMessage } from "../telegram-client";
 import { sendToSupportChat } from "../support-chat";
 
 type BotEnv = { DB: D1Database; API_URL: string; BOT_TOKEN: string; BOT_API_TOKEN?: string; SUPPORT_CHAT_ID?: string };
 type IdeaSessionState = "city" | "department" | "system" | "idea" | "expectedResult" | "priority" | "confirmation";
 type IdeaSessionData = {
+    flow?: "ticket" | "idea";
     employee?: string;
     city?: string;
     department?: string;
@@ -20,7 +21,8 @@ async function getSession(env: BotEnv, chatId: number): Promise<IdeaSession | nu
     const row = await env.DB.prepare("SELECT state, payload FROM bot_sessions WHERE chat_id = ?")
         .bind(String(chatId)).first<{ state: string; payload: string }>();
     if (!row) return null;
-    const data = JSON.parse(row.payload) as IdeaSessionData & { attachments?: unknown };
+    const data = JSON.parse(row.payload) as IdeaSessionData & { attachments?: unknown; telegramId?: unknown; telegramUserId?: unknown };
+    if (data.flow === "ticket" || data.telegramId || data.telegramUserId) return null;
     const hadAttachments = "attachments" in data;
     delete data.attachments;
     const state: IdeaSessionState = row.state === "attachments" ? "confirmation" : row.state as IdeaSessionState;
@@ -92,12 +94,16 @@ export async function handleCreateIdeaFlow(env: BotEnv, message: TelegramMessage
         const from = message.from;
         const employee = [from?.first_name, from?.last_name].filter(Boolean).join(" ").trim()
             || (from?.username ? `@${from.username}` : "Пользователь Telegram");
-        session = { state: "city", data: { employee } };
+        session = { state: "city", data: { flow: "idea", employee } };
         await saveSession(env, chatId, session);
         await sendTelegramMessage(env.BOT_TOKEN, chatId, prompt(session.state), keyboard(session.state));
         return true;
     }
     if (!session) return false;
+    if (getTelegramAttachment(message)) {
+        await sendTelegramMessage(env.BOT_TOKEN, chatId, "Вложения к идеям пока не настроены. Если нужен скриншот, приложите его к заявке.");
+        return true;
+    }
 
     if (text && ["cancel", "отмена", "✖ отмена", "/cancel"].includes(normalized)) {
         await deleteSession(env, chatId);

@@ -1,5 +1,6 @@
-import { editTelegramMessage, sendTelegramMessage, type TelegramUpdate } from "../telegram-client";
+import { editTelegramMessage, getTelegramAttachment, sendTelegramMessage, type TelegramUpdate } from "../telegram-client";
 import { getMainKeyboard } from "../keyboards/main.keyboard";
+import { sendToSupportChat } from "../support-chat";
 
 type BotEnv = {
     DB: D1Database;
@@ -390,9 +391,13 @@ export async function handleTicketChatMessage(env: BotEnv, message: {
     chat: { id: number; type?: string };
     from?: { id: number; first_name?: string; last_name?: string; username?: string };
     text?: string;
+    caption?: string;
+    photo?: Array<{ file_id: string; file_unique_id?: string; width: number; height: number; file_size?: number }>;
+    document?: { file_id: string; file_unique_id?: string; file_name?: string; mime_type?: string; file_size?: number };
 }) {
-    if (message.chat.type !== "private" || !message.from || !message.text?.trim()) return false;
-    const text = message.text.trim();
+    const attachment = getTelegramAttachment(message);
+    if (message.chat.type !== "private" || !message.from || (!message.text?.trim() && !attachment)) return false;
+    const text = message.text?.trim() ?? "";
     const normalized = text.toLocaleLowerCase("ru");
     if (["📋 мои заявки", "мои заявки", "/start", "/ticket", "создать заявку", "🛠 создать заявку", "💡 предложить идею", "предложить идею"].includes(normalized)) {
         return false;
@@ -426,15 +431,57 @@ export async function handleTicketChatMessage(env: BotEnv, message: {
         return true;
     }
 
+    if (attachment) {
+        const supportedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"];
+        if (attachment.fileSize && attachment.fileSize > 20 * 1024 * 1024) {
+            await sendTelegramMessage(env.BOT_TOKEN, message.chat.id, "Файл больше 20 МБ. Пришлите изображение или PDF меньшего размера.");
+            return true;
+        }
+        if (!supportedTypes.includes(attachment.contentType)) {
+            await sendTelegramMessage(env.BOT_TOKEN, message.chat.id, "В переписке принимаются JPG, PNG, WebP, GIF и PDF.");
+            return true;
+        }
+    }
+
     const senderName = [message.from.first_name, message.from.last_name].filter(Boolean).join(" ").trim()
         || (message.from.username ? `@${message.from.username}` : "Сотрудник");
+    const messageBody = attachment
+        ? [`📎 ${attachment.fileName}`, message.caption?.trim()].filter(Boolean).join("\n")
+        : text.slice(0, 4000);
     await env.DB.prepare(`
         INSERT OR IGNORE INTO ticket_messages (
             ticket_id, sender_type, sender_telegram_id, telegram_message_id, sender_name, body
         ) VALUES (?, 'employee', ?, ?, ?, ?)
-    `).bind(active.ticket_id, String(message.from.id), message.message_id ?? null, senderName, text.slice(0, 4000)).run();
+    `).bind(active.ticket_id, String(message.from.id), message.message_id ?? null, senderName, messageBody).run();
 
-    if (env.SUPPORT_CHAT_ID) {
+    const savedMessage = message.message_id === undefined ? null : await env.DB.prepare(`
+        SELECT id FROM ticket_messages WHERE sender_telegram_id = ? AND telegram_message_id = ?
+    `).bind(String(message.from.id), message.message_id).first<{ id: number }>();
+    if (attachment && savedMessage) {
+        await env.DB.prepare(`INSERT OR IGNORE INTO attachments (
+            ticket_id, ticket_message_id, file_name, storage_key, content_type,
+            telegram_file_id, telegram_file_unique_id, file_size
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+            active.ticket_id,
+            savedMessage.id,
+            attachment.fileName.slice(0, 255),
+            `telegram:${attachment.fileId}`,
+            attachment.contentType,
+            attachment.fileId,
+            attachment.fileUniqueId ?? null,
+            attachment.fileSize ?? null,
+        ).run();
+        await env.DB.prepare(`UPDATE tickets SET
+            photo_count = (SELECT COUNT(*) FROM attachments WHERE ticket_id = ? AND content_type LIKE 'image/%'),
+            file_count = (SELECT COUNT(*) FROM attachments WHERE ticket_id = ? AND content_type NOT LIKE 'image/%')
+            WHERE id = ?`).bind(active.ticket_id, active.ticket_id, active.ticket_id).run();
+    }
+
+    if (attachment) {
+        await sendToSupportChat(env.BOT_TOKEN, env.SUPPORT_CHAT_ID, active.public_id,
+            `Вложение к заявке ${active.public_id}\nСотрудник: ${senderName}${message.caption?.trim() ? `\n${message.caption.trim()}` : ""}`,
+            [attachment]);
+    } else if (env.SUPPORT_CHAT_ID) {
         await sendTelegramMessage(
             env.BOT_TOKEN,
             env.SUPPORT_CHAT_ID,
