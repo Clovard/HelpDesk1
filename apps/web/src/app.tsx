@@ -527,6 +527,8 @@ function App() {
   const [toast, setToast] = useState("");
   const [notifications, setNotifications] = useState<DeskNotification[]>(readNotifications);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationWrapRef = useRef<HTMLDivElement | null>(null);
+  const notificationButtonRef = useRef<HTMLButtonElement | null>(null);
   const [desktopPermission, setDesktopPermission] = useState(() => typeof Notification === "undefined" ? "unsupported" : Notification.permission);
   const [soundEnabled, setSoundEnabled] = useState(readNotificationSoundEnabled);
   const scrollRestored = useRef(false);
@@ -536,6 +538,27 @@ function App() {
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const unreadNotificationCount = notifications.reduce((count, item) => count + (item.unread ? 1 : 0), 0);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !notificationWrapRef.current?.contains(event.target)) {
+        setNotificationsOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setNotificationsOpen(false);
+        notificationButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [notificationsOpen]);
 
   function chooseView(nextView: View) {
     setView(nextView);
@@ -1124,8 +1147,9 @@ function App() {
             <span className="today">
               Сегодня, {new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).format(today)}
             </span>
-            <div className="notification-wrap">
+            <div className="notification-wrap" ref={notificationWrapRef}>
               <button
+                ref={notificationButtonRef}
                 className="icon-round"
                 aria-label={unreadNotificationCount ? `Уведомления, непрочитано: ${unreadNotificationCount}` : "Уведомления"}
                 aria-expanded={notificationsOpen}
@@ -1503,7 +1527,20 @@ function MessagesPage() {
               {chatError && <p className="messenger-error" role="alert">{chatError}</p>}
               {!hasTelegramId && <p className="messenger-warning">У этой заявки не сохранён Telegram ID, поэтому ответить сотруднику нельзя.</p>}
               <form className="messenger-composer" onSubmit={sendMessage}>
-                <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Напишите сообщение…" rows={2} maxLength={4000} disabled={!hasTelegramId || sending} />
+                <textarea
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  placeholder="Напишите сообщение…"
+                  rows={2}
+                  maxLength={4000}
+                  disabled={!hasTelegramId || sending}
+                />
                 <button className="button primary" type="submit" disabled={!hasTelegramId || !draft.trim() || sending}>
                   {sending ? "Отправляем…" : "Отправить"}
                 </button>
@@ -2729,6 +2766,18 @@ function TicketPanel({
   }, [ticket, editing]);
 
   useEffect(() => {
+    if (!editing) return;
+    const closeEditorOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", closeEditorOnEscape);
+    return () => document.removeEventListener("keydown", closeEditorOnEscape);
+  }, [editing, onClose]);
+
+  useEffect(() => {
     let active = true;
     const refreshMessages = async () => {
       try {
@@ -3040,6 +3089,12 @@ function TicketPanel({
               <textarea
                 value={chatText}
                 onChange={(event) => setChatText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
                 placeholder="Напишите сообщение сотруднику…"
                 maxLength={4000}
                 rows={3}
