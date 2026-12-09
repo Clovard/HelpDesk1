@@ -227,6 +227,11 @@ authorName = "ИТ-поддержка",
     const nextClosureToken = current.status !== "Closed" && nextStatus === "Closed"
         ? crypto.randomUUID()
         : null;
+    const retryClosureNotification = current.status === "Closed"
+        && nextStatus === "Closed"
+        && current.initiator_acceptance === "pending"
+        && current.closure_confirmation_token === "Closed";
+    const closureToken = nextClosureToken ?? (retryClosureNotification ? crypto.randomUUID() : null);
     const nextComment = input.itComment === undefined ? current.it_comment : input.itComment;
     const currentAssignee = normalizeAssignee(current.assignee);
     let nextLevel = input.supportLevel === undefined ? current.support_level : input.supportLevel;
@@ -272,6 +277,7 @@ authorName = "ИТ-поддержка",
         END,
         closure_confirmation_token = CASE
           WHEN status <> 'Closed' AND ? = 'Closed' THEN ?
+          WHEN status = 'Closed' AND ? = 'Closed' AND initiator_acceptance = 'pending' AND closure_confirmation_token = 'Closed' THEN ?
           WHEN ? <> 'Closed' THEN NULL
           ELSE closure_confirmation_token
         END
@@ -294,9 +300,11 @@ authorName = "ИТ-поддержка",
     nextScale,
     nextStatus,
     nextStatus,
-    nextClosureToken,
+    nextStatus,
+    closureToken,
     nextStatus,
     nextStatus,
+    closureToken,
     nextStatus,
     id,
     )
@@ -307,12 +315,12 @@ authorName = "ИТ-поддержка",
     // persisted token as the atomic winner check before creating the event or
     // sending Telegram confirmation. This prevents duplicate prompts whose
     // buttons carry a token that was immediately replaced.
-    const closureTransitionApplied = nextClosureToken !== null
+    const closureTransitionApplied = closureToken !== null
         && (await env.DB.prepare(`
             SELECT 1 AS applied
             FROM tickets
             WHERE id = ? AND closure_confirmation_token = ?
-        `).bind(id, nextClosureToken).first<{ applied: number }>())?.applied === 1;
+        `).bind(id, closureToken).first<{ applied: number }>())?.applied === 1;
 
     if (current.status !== nextStatus && (nextStatus !== "Closed" || closureTransitionApplied)) {
         await createTicketEvent(env, id, "status_changed", nextStatus, authorName, current.status);
@@ -330,14 +338,14 @@ authorName = "ИТ-поддержка",
         await createTicketEvent(env, id, "it_comment_changed", nextComment || "Комментарий удалён", authorName, current.it_comment || "Комментарий отсутствовал");
     }
 
-    if (closureTransitionApplied) {
+    if (closureTransitionApplied && (current.status !== "Closed" || retryClosureNotification)) {
         await notifyEmployeeToConfirmClosure(env, {
             id,
             public_id: current.public_id,
             problem: nextProblem,
             telegram_user_id: current.telegram_user_id,
             employee_telegram_id: current.employee_telegram_id,
-            closure_confirmation_token: nextClosureToken!,
+            closure_confirmation_token: closureToken!,
         });
     }
 
