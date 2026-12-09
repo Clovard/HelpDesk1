@@ -64,6 +64,7 @@ type TicketFilters = {
   assignee: string;
   level: string;
   status: string;
+  initiatorAcceptance: string;
 };
 
 type Ticket = {
@@ -514,6 +515,7 @@ function App() {
     assignee: "",
     level: "",
     status: "",
+    initiatorAcceptance: "",
   });
   const [ideasSearch, setIdeasSearch] = useState("");
   const [ideaFilters, setIdeaFilters] = useState<IdeaFilters>({ city: "", priority: "", status: "", assignee: "" });
@@ -775,8 +777,9 @@ function App() {
       const matchesAssignee = !filters.assignee || ticket.assignee === filters.assignee;
       const matchesLevel = !filters.level || ticket.level === filters.level;
       const matchesStatus = !filters.status || ticket.status === filters.status;
+      const matchesAcceptance = !filters.initiatorAcceptance || ticket.initiatorAcceptance === filters.initiatorAcceptance;
 
-      return matchesSearch && matchesCity && matchesAssignee && matchesLevel && matchesStatus;
+      return matchesSearch && matchesCity && matchesAssignee && matchesLevel && matchesStatus && matchesAcceptance;
     });
   }, [filters, search, tickets]);
 
@@ -1719,10 +1722,19 @@ function TicketsPage({
             options={statuses}
             onChange={(value) => setFilter("status", value)}
           />
+          <FilterSelect
+            label="Приёмка инициатором"
+            value={filters.initiatorAcceptance}
+            options={["Ожидает ответа", "Принята", "Не принята"].map((label) => ({
+              label,
+              value: label === "Ожидает ответа" ? "pending" : label === "Принята" ? "accepted" : "rejected",
+            }))}
+            onChange={(value) => setFilter("initiatorAcceptance", value)}
+          />
           {activeFilters > 0 && (
             <button
               className="clear-filters"
-              onClick={() => setFilters({ city: "", assignee: "", level: "", status: "" })}
+              onClick={() => setFilters({ city: "", assignee: "", level: "", status: "", initiatorAcceptance: "" })}
             >
               Сбросить
               <Icon name="close" size={13} />
@@ -1761,7 +1773,7 @@ function FilterSelect({
 }: {
   label: string;
   value: string;
-  options: string[];
+  options: Array<string | { label: string; value: string }>;
   onChange: (value: string) => void;
 }) {
   return (
@@ -1769,11 +1781,15 @@ function FilterSelect({
       <span>{value || label}</span>
       <select value={value} onChange={(event) => onChange(event.target.value)}>
         <option value="">Все: {label.toLowerCase()}</option>
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
+        {options.map((option) => {
+          const optionValue = typeof option === "string" ? option : option.value;
+          const optionLabel = typeof option === "string" ? option : option.label;
+          return (
+          <option key={optionValue} value={optionValue}>
+            {optionLabel}
           </option>
-        ))}
+          );
+        })}
       </select>
       <svg
         width="12"
