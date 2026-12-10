@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { authApi, getApiUrl, getStaffUser, helpdeskApi, normalizeTicketAssignee, saveApiUrl, ticketAssigneeForLevel, ticketLevelForAssignee, toApiStatus, toUiIdea, toUiTicket, type ApiTicketAttachment, type ApiTicketConversation, type ApiTicketEvent, type ApiTicketMessage } from "./api";
+import { authApi, getApiUrl, getStaffUser, helpdeskApi, normalizeTicketAssignee, saveApiUrl, ticketAssigneeForLevel, ticketLevelForAssignee, toApiStatus, toUiIdea, toUiTicket, type ApiIdeaConversation, type ApiIdeaMessage, type ApiTicketAttachment, type ApiTicketConversation, type ApiTicketEvent, type ApiTicketMessage } from "./api";
 
 type View = "tickets" | "ideas" | "messages" | "settings";
 type TicketView = "list" | "kanban";
@@ -96,6 +96,7 @@ type Idea = {
   date: string;
   time: string;
   employee: string;
+  telegram: string;
   city: string;
   department: string;
   system: string;
@@ -1337,10 +1338,28 @@ function TicketAttachmentGallery({ ticketId, attachments, messageId }: {
   );
 }
 
+type MessengerConversation = {
+  key: string;
+  kind: "ticket" | "idea";
+  id: number;
+  public_id: string;
+  employee: string;
+  employee_telegram_id: string | null;
+  telegram_user_id: string | null;
+  description: string;
+  status: string;
+  last_message_id: number | null;
+  last_message: string;
+  last_sender_type: "employee" | "support" | null;
+  last_message_at: string;
+};
+
+type MessengerMessage = ApiTicketMessage | ApiIdeaMessage;
+
 function MessagesPage() {
-  const [conversations, setConversations] = useState<ApiTicketConversation[]>([]);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [messages, setMessages] = useState<ApiTicketMessage[]>([]);
+  const [conversations, setConversations] = useState<MessengerConversation[]>([]);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [messages, setMessages] = useState<MessengerMessage[]>([]);
   const [attachments, setAttachments] = useState<ApiTicketAttachment[]>([]);
   const [search, setSearch] = useState("");
   const [listLoading, setListLoading] = useState(true);
@@ -1349,18 +1368,30 @@ function MessagesPage() {
   const [draft, setDraft] = useState("");
   const [listError, setListError] = useState("");
   const [chatError, setChatError] = useState("");
-  const endRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
     const refresh = async () => {
       try {
-        const result = await helpdeskApi.ticketConversations();
+        const [tickets, ideas] = await Promise.all([
+          helpdeskApi.ticketConversations(),
+          helpdeskApi.ideaConversations(),
+        ]);
         if (!active) return;
+        const result: MessengerConversation[] = [
+          ...tickets.map((conversation: ApiTicketConversation) => ({
+            ...conversation, key: `ticket:${conversation.id}`, kind: "ticket" as const,
+            description: conversation.problem,
+          })),
+          ...ideas.map((conversation: ApiIdeaConversation) => ({
+            ...conversation, key: `idea:${conversation.id}`, kind: "idea" as const,
+          })),
+        ].sort((a, b) => b.last_message_at.localeCompare(a.last_message_at));
         setConversations(result);
-        setSelectedId((current) => current && result.some((conversation) => conversation.id === current)
+        setSelectedKey((current) => current && result.some((conversation) => conversation.key === current)
           ? current
-          : result[0]?.id ?? null);
+          : result[0]?.key ?? null);
         setListError("");
       } catch (error) {
         if (active) setListError(error instanceof Error ? error.message : "Не удалось загрузить диалоги.");
@@ -1377,7 +1408,7 @@ function MessagesPage() {
   }, []);
 
   useEffect(() => {
-    if (selectedId === null) {
+    if (selectedKey === null) {
       setMessages([]);
       setAttachments([]);
       return;
@@ -1386,12 +1417,13 @@ function MessagesPage() {
     setMessages([]);
     setAttachments([]);
     setChatLoading(true);
+    const [kind, rawId] = selectedKey.split(":");
+    const selectedId = Number(rawId);
     const refresh = async () => {
       try {
-        const [result, attachmentList] = await Promise.all([
-          helpdeskApi.ticketMessages(selectedId),
-          helpdeskApi.ticketAttachments(selectedId),
-        ]);
+        const [result, attachmentList] = kind === "ticket"
+          ? await Promise.all([helpdeskApi.ticketMessages(selectedId), helpdeskApi.ticketAttachments(selectedId)])
+          : [await helpdeskApi.ideaMessages(selectedId), [] as ApiTicketAttachment[]];
         if (active) {
           setMessages((current) => current.length === result.length
             && current.every((message, index) => message.id === result[index].id && message.telegram_status === result[index].telegram_status)
@@ -1412,16 +1444,17 @@ function MessagesPage() {
       active = false;
       window.clearInterval(interval);
     };
-  }, [selectedId]);
+  }, [selectedKey]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = messagesContainerRef.current;
+    if (container) container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
-  const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
+  const selected = conversations.find((conversation) => conversation.key === selectedKey) ?? null;
   const visibleConversations = conversations.filter((conversation) => {
     const query = search.trim().toLocaleLowerCase("ru");
-    return !query || [conversation.public_id, conversation.employee, conversation.employee_telegram_id, conversation.problem, conversation.last_message]
+    return !query || [conversation.public_id, conversation.employee, conversation.employee_telegram_id, conversation.description, conversation.last_message]
       .filter(Boolean).join(" ").toLocaleLowerCase("ru").includes(query);
   });
   const telegramHandle = selected?.employee_telegram_id?.match(/@[\p{L}\p{N}_]+/u)?.[0];
@@ -1434,9 +1467,11 @@ function MessagesPage() {
     setSending(true);
     setChatError("");
     try {
-      const result = await helpdeskApi.sendTicketMessage(selected.id, text);
+      const result = selected.kind === "ticket"
+        ? await helpdeskApi.sendTicketMessage(selected.id, text)
+        : await helpdeskApi.sendIdeaMessage(selected.id, text);
       setMessages((current) => [...current.filter((message) => message.id !== result.message.id), result.message]);
-      setConversations((current) => current.map((conversation) => conversation.id === selected.id
+      setConversations((current) => current.map((conversation) => conversation.key === selected.key
         ? { ...conversation, last_message: result.message.body, last_sender_type: "support" as const, last_message_at: result.message.created_at }
         : conversation));
       setDraft("");
@@ -1471,28 +1506,28 @@ function MessagesPage() {
           </div>
           <label className="messenger-search">
             <Icon name="search" size={16} />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по заявке или сотруднику" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по заявке, идее или сотруднику" />
           </label>
           {listError && <p className="messenger-error" role="alert">{listError}</p>}
           <div className="messenger-conversation-list">
             {listLoading && <p className="messenger-empty">Загружаем диалоги…</p>}
             {!listLoading && !listError && !visibleConversations.length && (
-              <p className="messenger-empty">{conversations.length ? "Ничего не найдено." : "Пока нет заявок с Telegram для переписки."}</p>
+              <p className="messenger-empty">{conversations.length ? "Ничего не найдено." : "Пока нет заявок или идей с Telegram для переписки."}</p>
             )}
             {visibleConversations.map((conversation) => {
               const handle = conversation.employee_telegram_id?.match(/@[\p{L}\p{N}_]+/u)?.[0];
               return (
                 <button
                   type="button"
-                  key={conversation.id}
-                  className={`messenger-conversation ${conversation.id === selectedId ? "selected" : ""}`}
-                  onClick={() => setSelectedId(conversation.id)}
+                  key={conversation.key}
+                  className={`messenger-conversation ${conversation.key === selectedKey ? "selected" : ""}`}
+                  onClick={() => setSelectedKey(conversation.key)}
                 >
-                  <span className="messenger-avatar"><Icon name="tickets" size={16} /></span>
+                  <span className="messenger-avatar"><Icon name={conversation.kind === "ticket" ? "tickets" : "bulb"} size={16} /></span>
                   <span className="messenger-conversation-copy">
                     <span className="messenger-conversation-top"><strong>{conversation.public_id}</strong><time>{formatTicketChatTime(conversation.last_message_at)}</time></span>
                     <span className="messenger-handle">{handle || "Telegram"} · {conversation.employee}</span>
-                    <span className="messenger-description">{conversation.problem}</span>
+                    <span className="messenger-description">{conversation.kind === "idea" ? "Идея: " : "Заявка: "}{conversation.description}</span>
                     <span className="messenger-preview">{conversation.last_sender_type ? `${conversation.last_sender_type === "support" ? "Вы: " : ""}${conversation.last_message}` : "Переписка ещё не началась"}</span>
                   </span>
                 </button>
@@ -1505,30 +1540,34 @@ function MessagesPage() {
           {selected ? (
             <>
               <header className="messenger-thread-header">
-                <span className="messenger-avatar large"><Icon name="tickets" size={18} /></span>
+                <span className="messenger-avatar large"><Icon name={selected.kind === "ticket" ? "tickets" : "bulb"} size={18} /></span>
                 <div>
-                  <strong>{selected.public_id}</strong>
+                  <strong>{selected.kind === "idea" ? "Идея" : "Заявка"} {selected.public_id}</strong>
                   <small>{selected.employee} · {telegramHandle || "Telegram"} · {displayStatus[selected.status] || selected.status}</small>
-                  <p>{selected.problem}</p>
+                  <p>{selected.description}</p>
                 </div>
               </header>
-              <TicketAttachmentGallery ticketId={selected.id} attachments={attachments} messageId={null} />
-              <div className="messenger-thread-messages ticket-chat-messages" aria-live="polite">
+              {selected.kind === "ticket" && attachments.some((item) => item.ticket_message_id === null) && (
+                <section className="messenger-ticket-attachments" aria-label="Вложения к заявке">
+                  <strong>Вложения к заявке</strong>
+                  <TicketAttachmentGallery ticketId={selected.id} attachments={attachments} messageId={null} />
+                </section>
+              )}
+              <div ref={messagesContainerRef} className="messenger-thread-messages ticket-chat-messages" aria-live="polite">
                 {chatLoading && <p className="ticket-chat-empty">Загружаем переписку…</p>}
                 {!chatLoading && !messages.length && <p className="ticket-chat-empty">Сообщений пока нет. Напишите сотруднику первое сообщение.</p>}
                 {messages.map((message) => (
                   <article key={message.id} className={`ticket-chat-message ${message.sender_type === "support" ? "from-support" : "from-employee"}`}>
                     <div><strong>{message.sender_name}</strong><time>{formatTicketChatTime(message.created_at)}</time></div>
                     <p>{message.body}</p>
-                    <TicketAttachmentGallery ticketId={selected.id} attachments={attachments} messageId={message.id} />
+                    {selected.kind === "ticket" && <TicketAttachmentGallery ticketId={selected.id} attachments={attachments} messageId={message.id} />}
                     {message.sender_type === "support" && message.telegram_status === "failed" && <small className="ticket-chat-delivery-error">Не доставлено в Telegram</small>}
                     {message.sender_type === "support" && message.telegram_status === "not_configured" && <small className="ticket-chat-delivery-error">API не настроен для отправки в Telegram</small>}
                   </article>
                 ))}
-                <div ref={endRef} />
               </div>
               {chatError && <p className="messenger-error" role="alert">{chatError}</p>}
-              {!hasTelegramId && <p className="messenger-warning">У этой заявки не сохранён Telegram ID, поэтому ответить сотруднику нельзя.</p>}
+              {!hasTelegramId && <p className="messenger-warning">У этого автора не сохранён Telegram ID, поэтому ответить ему нельзя.</p>}
               <form className="messenger-composer" onSubmit={sendMessage}>
                 <textarea
                   value={draft}
@@ -1553,7 +1592,7 @@ function MessagesPage() {
             <div className="messenger-placeholder">
               <Icon name="messages" size={30} />
               <strong>Выберите диалог</strong>
-              <span>Заявка и переписка с сотрудником появятся здесь.</span>
+              <span>Заявки и идеи с перепиской появятся здесь.</span>
             </div>
           )}
         </section>
@@ -2263,6 +2302,7 @@ function IdeaPanel({
             <div className="section-heading"><span>01</span><div><h3>Данные предложения</h3><p>Автор и контекст идеи</p></div></div>
             <div className="form-grid view-grid">
               <DetailField label="Сотрудник" value={draft.employee} editing={editing} onChange={(value) => set("employee", value)} />
+              <DetailField label="Telegram" value={draft.telegram || "—"} />
               <DetailField label="Город" value={draft.city} editing={editing} onChange={(value) => set("city", value)} />
               <DetailField label="Подразделение" value={draft.department} editing={editing} onChange={(value) => set("department", value)} />
               <DetailField label="Система" value={draft.system} editing={editing} onChange={(value) => set("system", value)} />
@@ -2775,7 +2815,7 @@ function TicketPanel({
   const [chatLoading, setChatLoading] = useState(true);
   const [chatSending, setChatSending] = useState(false);
   const [chatError, setChatError] = useState("");
-  const chatEndRef = useRef<HTMLDivElement>(null);
+  const chatMessagesRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!editing) setDraft(ticket);
@@ -2853,7 +2893,8 @@ function TicketPanel({
   }, [ticket.id]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = chatMessagesRef.current;
+    if (container) container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
   async function sendChatMessage(event: FormEvent) {
@@ -3086,7 +3127,7 @@ function TicketPanel({
               <p className="ticket-chat-empty">Для этой заявки нет Telegram ID сотрудника, поэтому написать ему через бота нельзя.</p>
             )}
             <TicketAttachmentGallery ticketId={ticket.id} attachments={attachments} messageId={null} />
-            <div className="ticket-chat-messages" aria-live="polite">
+            <div ref={chatMessagesRef} className="ticket-chat-messages" aria-live="polite">
               {chatLoading && <p className="ticket-chat-empty">Загружаем переписку…</p>}
               {!chatLoading && !messages.length && <p className="ticket-chat-empty">Сообщений пока нет. Напишите сотруднику первое сообщение.</p>}
               {messages.map((message) => (
@@ -3098,7 +3139,6 @@ function TicketPanel({
                   {message.sender_type === "support" && message.telegram_status === "not_configured" && <small className="ticket-chat-delivery-error">Добавьте BOT_TOKEN в Worker API для доставки</small>}
                 </article>
               ))}
-              <div ref={chatEndRef} />
             </div>
             {chatError && <p className="ticket-chat-error" role="alert">{chatError}</p>}
             <form className="ticket-chat-composer" onSubmit={sendChatMessage}>

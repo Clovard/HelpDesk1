@@ -58,6 +58,8 @@ export class HelpdeskApiClient {
         idea: string;
         expectedResult?: string;
         priority?: "Low" | "Medium" | "High";
+        employeeTelegramId?: string;
+        telegramUserId?: string;
     }) {
         const response = await fetch(
         `${this.apiUrl}/api/ideas`,

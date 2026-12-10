@@ -2,6 +2,7 @@ import {
 handleStart,
 } from "./handlers/start.handler";
 import { sendHelp } from "./handlers/help.handler";
+import { handleIdeaChatMessage } from "./handlers/idea-chat.handler";
 
 import {
 handleMyTickets,
@@ -111,11 +112,13 @@ export default {
         // Reset stale ticket/idea sessions before any flow can consume the message as form data.
         if (text === "/start") {
             await env.DB.prepare("DELETE FROM bot_sessions WHERE chat_id = ?").bind(String(chatId)).run();
+            await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?").bind(String(chatId)).run();
             await handleStart(env.BOT_TOKEN, chatId, message.from?.first_name);
             return new Response("OK");
         }
         if (text && ["отмена", "cancel", "/cancel"].includes(normalized)) {
             await env.DB.prepare("DELETE FROM bot_sessions WHERE chat_id = ?").bind(String(chatId)).run();
+            await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?").bind(String(chatId)).run();
             await sendTelegramMessage(env.BOT_TOKEN, chatId, "Действие отменено. Выберите, что сделать дальше:", getMainKeyboard());
             return new Response("OK");
         }
@@ -141,6 +144,8 @@ export default {
         }
 
         if (text && [MAIN_ACTIONS.myTickets, "Мои заявки", "My Tickets"].includes(text)) {
+            await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?")
+                .bind(String(chatId)).run();
             await env.DB.prepare("DELETE FROM bot_ticket_chats WHERE chat_id = ?")
                 .bind(String(chatId)).run();
             await handleMyTickets(
@@ -149,6 +154,10 @@ export default {
             String(message.from?.id ?? chatId),
             );
 
+            return new Response("OK");
+        }
+
+        if (await handleIdeaChatMessage(env, message)) {
             return new Response("OK");
         }
 

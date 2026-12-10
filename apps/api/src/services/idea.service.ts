@@ -9,6 +9,8 @@ export type CreateIdeaInput = {
     expectedResult?: string;
     priority?: "Low" | "Medium" | "High";
     linkedTicketId?: number;
+    employeeTelegramId?: string;
+    telegramUserId?: string;
 };
 
 export type UpdateIdeaInput = {
@@ -77,9 +79,11 @@ input: CreateIdeaInput,
         expected_result,
         priority,
         status,
-        linked_ticket_id
+        linked_ticket_id,
+        employee_telegram_id,
+        telegram_user_id
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
     )
     .bind(
@@ -95,6 +99,8 @@ input: CreateIdeaInput,
     input.priority ?? "Medium",
     "New",
     input.linkedTicketId ?? null,
+    input.employeeTelegramId ?? null,
+    input.telegramUserId ?? null,
     )
     .run();
 

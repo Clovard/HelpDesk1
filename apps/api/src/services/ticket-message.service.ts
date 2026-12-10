@@ -111,6 +111,9 @@ export async function sendSupportTicketMessage(env: Env, ticketId: number, body:
     }
 
     const telegramStatus = delivered ? "sent" : env.BOT_TOKEN ? "failed" : "not_configured";
+    if (delivered) {
+        await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?").bind(telegramId).run();
+    }
     await env.DB.prepare("UPDATE ticket_messages SET telegram_status = ? WHERE id = ?")
         .bind(telegramStatus, insert.meta.last_row_id).run();
 

@@ -8,6 +8,8 @@ type IdeaSessionState = "city" | "department" | "system" | "idea" | "expectedRes
 type IdeaSessionData = {
     flow?: "ticket" | "idea";
     employee?: string;
+    employeeTelegramId?: string;
+    telegramUserId?: string;
     city?: string;
     department?: string;
     system?: string;
@@ -94,7 +96,15 @@ export async function handleCreateIdeaFlow(env: BotEnv, message: TelegramMessage
         const from = message.from;
         const employee = [from?.first_name, from?.last_name].filter(Boolean).join(" ").trim()
             || (from?.username ? `@${from.username}` : "Пользователь Telegram");
-        session = { state: "city", data: { flow: "idea", employee } };
+        session = {
+            state: "city",
+            data: {
+                flow: "idea",
+                employee,
+                employeeTelegramId: from?.username ? `@${from.username} (идентификатор: ${from.id})` : `Идентификатор: ${from?.id ?? chatId}`,
+                telegramUserId: from?.id === undefined ? undefined : String(from.id),
+            },
+        };
         await saveSession(env, chatId, session);
         await sendTelegramMessage(env.BOT_TOKEN, chatId, prompt(session.state), keyboard(session.state));
         return true;
@@ -120,6 +130,8 @@ export async function handleCreateIdeaFlow(env: BotEnv, message: TelegramMessage
             employee: session.data.employee!, city: session.data.city, department: session.data.department,
             system: session.data.system, idea: session.data.idea!, expectedResult: session.data.expectedResult,
             priority: session.data.priority,
+            employeeTelegramId: session.data.employeeTelegramId,
+            telegramUserId: session.data.telegramUserId,
         }) as { ok: boolean; publicId?: string; error?: string };
         await deleteSession(env, chatId);
         if (!result.ok) {

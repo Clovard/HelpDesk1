@@ -101,12 +101,39 @@ export type ApiTicketConversation = {
   last_message_at: string;
 };
 
+export type ApiIdeaConversation = {
+  id: number;
+  public_id: string;
+  employee: string;
+  employee_telegram_id: string | null;
+  telegram_user_id: string | null;
+  description: string;
+  status: string;
+  last_message_id: number | null;
+  last_message: string;
+  last_sender_type: "employee" | "support" | null;
+  last_message_at: string;
+};
+
+export type ApiIdeaMessage = {
+  id: number;
+  idea_id: number;
+  sender_type: "employee" | "support";
+  sender_telegram_id: string | null;
+  sender_name: string;
+  body: string;
+  telegram_status: string;
+  created_at: string;
+};
+
 export type ApiIdea = {
   id: number;
   public_id: string;
   date: string;
   time: string;
   employee: string;
+  employee_telegram_id?: string | null;
+  telegram_user_id?: string | null;
   city: string | null;
   department: string | null;
   system: string | null;
@@ -283,6 +310,20 @@ export const helpdeskApi = {
     const result = await request<{ conversations: ApiTicketConversation[] }>("/api/tickets/conversations");
     return result.conversations;
   },
+  async ideaConversations() {
+    const result = await request<{ conversations: ApiIdeaConversation[] }>("/api/ideas/conversations");
+    return result.conversations;
+  },
+  async ideaMessages(id: number) {
+    const result = await request<{ messages: ApiIdeaMessage[] }>(`/api/ideas/${id}/messages`);
+    return result.messages;
+  },
+  async sendIdeaMessage(id: number, message: string) {
+    return request<{ message: ApiIdeaMessage; delivered: boolean }>(`/api/ideas/${id}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    });
+  },
   async sendTicketMessage(id: number, message: string) {
     return request<{ message: ApiTicketMessage; delivered: boolean }>(`/api/tickets/${id}/messages`, {
       method: "POST",
@@ -350,6 +391,7 @@ export function toUiIdea(idea: ApiIdea) {
     date: localizedDateTime?.date ?? (dateParts.length === 3 ? `${dateParts[2]}.${dateParts[1]}.${dateParts[0]}` : idea.date),
     time: localizedDateTime?.time ?? idea.time?.slice(0, 5) ?? "",
     employee: idea.employee || "Не указано",
+    telegram: idea.employee_telegram_id || "—",
     city: idea.city || "",
     department: idea.department || "",
     system: idea.system || "",

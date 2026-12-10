@@ -120,6 +120,8 @@ export async function startTicketChat(env: BotEnv, chatId: number, ticketId: num
     const ticket = await env.DB.prepare("SELECT id, public_id FROM tickets WHERE id = ?")
         .bind(ticketId).first<{ id: number; public_id: string }>();
     if (!ticket) return false;
+    await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?")
+        .bind(String(chatId)).run();
     await env.DB.prepare(`
         INSERT INTO bot_ticket_chats (chat_id, ticket_id, updated_at)
         VALUES (?, ?, CURRENT_TIMESTAMP)
