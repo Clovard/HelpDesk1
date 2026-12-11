@@ -14,6 +14,7 @@ export type CreateIdeaInput = {
 };
 
 export type UpdateIdeaInput = {
+    authorName?: string;
     employee?: string;
     city?: string | null;
     department?: string | null;
@@ -104,6 +105,11 @@ input: CreateIdeaInput,
     )
     .run();
 
+    await env.DB.prepare(`INSERT INTO idea_events (idea_id, event_type, new_value, author_name)
+        VALUES (?, 'idea_created', ?, ?)`)
+        .bind(result.meta.last_row_id, publicId, input.employee || "HelpDesk")
+        .run();
+
     return {
         id: result.meta.last_row_id,
         publicId,
@@ -136,7 +142,31 @@ export async function updateIdea(env: Env, id: number, input: UpdateIdeaInput) {
             id,
         ).run();
 
+    const authorName = input.authorName || "HelpDesk";
+    const events: Array<[string, string | null, string | null]> = [
+        ["status_changed", current.status, input.status ?? current.status],
+        ["assignee_changed", current.assignee, input.assignee === undefined ? current.assignee : input.assignee],
+        ["priority_changed", current.priority, input.priority ?? current.priority],
+        ["comment_changed", current.comment, input.comment === undefined ? current.comment : input.comment],
+    ];
+    for (const [eventType, oldValue, newValue] of events) {
+        if (oldValue !== newValue) {
+            await env.DB.prepare(`INSERT INTO idea_events (idea_id, event_type, old_value, new_value, author_name)
+                VALUES (?, ?, ?, ?, ?)`)
+                .bind(id, eventType, oldValue, newValue, authorName)
+                .run();
+        }
+    }
+
     return getIdeaById(env, id);
+}
+
+export async function listIdeaEvents(env: Env, ideaId: number) {
+    const result = await env.DB.prepare(`
+        SELECT id, idea_id, event_type, old_value, new_value, author_name, created_at
+        FROM idea_events WHERE idea_id = ? ORDER BY created_at, id
+    `).bind(ideaId).all();
+    return result.results;
 }
 
 export async function deleteIdea(env: Env, id: number) {

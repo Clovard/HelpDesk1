@@ -1420,40 +1420,40 @@ tbody tr {
 tbody tr:hover {
   background: #fcfcfc;
 }
-.table-wrap tbody tr.ticket-row.status-new {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-new {
   background: #f2faff;
 }
-.table-wrap tbody tr.ticket-row.status-review {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-review {
   background: #f2f5ff;
 }
-.table-wrap tbody tr.ticket-row.status-progress {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-progress {
   background: #fff8ed;
 }
-.table-wrap tbody tr.ticket-row.status-closed {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-closed {
   background: #f0faf4;
 }
-.table-wrap tbody tr.ticket-row.status-new:hover {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-new:hover {
   background: #e6f5ff;
 }
-.table-wrap tbody tr.ticket-row.status-review:hover {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-review:hover {
   background: #e7edff;
 }
-.table-wrap tbody tr.ticket-row.status-progress:hover {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-progress:hover {
   background: #ffefd8;
 }
-.table-wrap tbody tr.ticket-row.status-closed:hover {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-closed:hover {
   background: #e1f5e9;
 }
-.table-wrap tbody tr.ticket-row.status-new td:first-child {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-new td:first-child {
   box-shadow: inset 3px 0 #42a5d5;
 }
-.table-wrap tbody tr.ticket-row.status-review td:first-child {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-review td:first-child {
   box-shadow: inset 3px 0 #5279e6;
 }
-.table-wrap tbody tr.ticket-row.status-progress td:first-child {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-progress td:first-child {
   box-shadow: inset 3px 0 #d88a24;
 }
-.table-wrap tbody tr.ticket-row.status-closed td:first-child {
+.table-wrap tbody tr:is(.ticket-row, .idea-row).status-closed td:first-child {
   box-shadow: inset 3px 0 #3b9d75;
 }
 tbody tr:last-child td {

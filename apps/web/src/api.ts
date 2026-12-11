@@ -126,6 +126,26 @@ export type ApiIdeaMessage = {
   created_at: string;
 };
 
+export type ApiIdeaEvent = {
+  id: number;
+  idea_id: number;
+  event_type: string;
+  old_value: string | null;
+  new_value: string | null;
+  author_name: string;
+  created_at: string;
+};
+
+export type ApiIdeaAttachment = {
+  id: number;
+  idea_id: number;
+  idea_message_id: number | null;
+  file_name: string;
+  content_type: string | null;
+  file_size: number | null;
+  created_at: string;
+};
+
 export type ApiIdea = {
   id: number;
   public_id: string;
@@ -317,6 +337,31 @@ export const helpdeskApi = {
   async ideaMessages(id: number) {
     const result = await request<{ messages: ApiIdeaMessage[] }>(`/api/ideas/${id}/messages`);
     return result.messages;
+  },
+  async ideaEvents(id: number) {
+    const result = await request<{ events: ApiIdeaEvent[] }>(`/api/ideas/${id}/events`);
+    return result.events;
+  },
+  async ideaAttachments(id: number) {
+    const result = await request<{ attachments: ApiIdeaAttachment[] }>(`/api/ideas/${id}/attachments`);
+    return result.attachments;
+  },
+  async ideaAttachmentBlob(ideaId: number, attachmentId: number) {
+    let response: Response;
+    try {
+      response = await fetch(`${getApiUrl()}/api/ideas/${ideaId}/attachments/${attachmentId}/file`, {
+        headers: getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {},
+      });
+    } catch {
+      throw new Error("Не удалось связаться с API для загрузки вложения.");
+    }
+    if (!response.ok) {
+      if (response.status === 401) clearAuthSession();
+      let error = "Не удалось загрузить вложение.";
+      try { error = String(((await response.json()) as { error?: string }).error || error); } catch { /* ignore non-JSON errors */ }
+      throw new Error(error);
+    }
+    return response.blob();
   },
   async sendIdeaMessage(id: number, message: string) {
     return request<{ message: ApiIdeaMessage; delivered: boolean }>(`/api/ideas/${id}/messages`, {

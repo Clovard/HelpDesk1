@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { authApi, getApiUrl, getStaffUser, helpdeskApi, normalizeTicketAssignee, saveApiUrl, ticketAssigneeForLevel, ticketLevelForAssignee, toApiStatus, toUiIdea, toUiTicket, type ApiIdeaConversation, type ApiIdeaMessage, type ApiTicketAttachment, type ApiTicketConversation, type ApiTicketEvent, type ApiTicketMessage } from "./api";
+import { authApi, getApiUrl, getStaffUser, helpdeskApi, normalizeTicketAssignee, saveApiUrl, ticketAssigneeForLevel, ticketLevelForAssignee, toApiStatus, toUiIdea, toUiTicket, type ApiIdeaAttachment, type ApiIdeaConversation, type ApiIdeaEvent, type ApiIdeaMessage, type ApiTicketAttachment, type ApiTicketConversation, type ApiTicketEvent, type ApiTicketMessage } from "./api";
 
 type View = "tickets" | "ideas" | "messages" | "settings";
 type TicketView = "list" | "kanban";
@@ -16,6 +16,7 @@ const NOTIFICATION_SOUND_KEY = "ugli-helpdesk-notification-sound";
 type DeskNotification = {
   id: string;
   kind: "ticket" | "message";
+  entityKind?: "ticket" | "idea";
   title: string;
   description: string;
   ticketId: number;
@@ -166,6 +167,20 @@ function ticketEventText(event: ApiTicketEvent) {
 
 function ticketEventAuthor(value: string) {
   return value === "Helpdesk" ? "ИТ-поддержка" : value;
+}
+
+function ideaEventText(event: ApiIdeaEvent) {
+  const statusNames: Record<string, string> = {
+    New: "Новая", "Under Review": "На рассмотрении", "In Progress": "В работе", Closed: "Закрыта",
+  };
+  if (event.event_type === "idea_created") return "Идея создана";
+  if (event.event_type === "status_changed") {
+    return `Статус изменён: ${statusNames[event.old_value || ""] || event.old_value || "—"} → ${statusNames[event.new_value || ""] || event.new_value || "—"}`;
+  }
+  if (event.event_type === "assignee_changed") return `Ответственный изменён: ${event.old_value || "—"} → ${event.new_value || "—"}`;
+  if (event.event_type === "priority_changed") return `Приоритет изменён: ${event.old_value || "—"} → ${event.new_value || "—"}`;
+  if (event.event_type === "comment_changed") return "Комментарий IT изменён";
+  return event.event_type;
 }
 
 const statuses: TicketStatus[] = ["Новая", "На рассмотрении", "В работе", "Закрыта"];
@@ -537,7 +552,8 @@ function App() {
   const scrollRestored = useRef(false);
   const audioContext = useRef<AudioContext | null>(null);
   const knownTicketIds = useRef<Set<number> | null>(null);
-  const knownConversationSignatures = useRef<Map<number, string> | null>(null);
+  const knownIdeaIds = useRef<Set<number> | null>(null);
+  const knownConversationSignatures = useRef<Map<string, string> | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const unreadNotificationCount = notifications.reduce((count, item) => count + (item.unread ? 1 : 0), 0);
@@ -606,10 +622,11 @@ function App() {
     }
   }
 
-  function addNotification(kind: DeskNotification["kind"], title: string, description: string, ticketId: number) {
+  function addNotification(kind: DeskNotification["kind"], title: string, description: string, ticketId: number, entityKind: DeskNotification["entityKind"] = "ticket") {
     const item: DeskNotification = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       kind,
+      entityKind,
       title,
       description,
       ticketId,
@@ -698,6 +715,7 @@ function App() {
     try {
       const [apiTickets, apiIdeas] = await Promise.all([helpdeskApi.tickets(), helpdeskApi.ideas()]);
       const mappedTickets = apiTickets.map(toUiTicket);
+      const mappedIdeas = apiIdeas.map(toUiIdea);
       const previousTicketIds = knownTicketIds.current;
       if (previousTicketIds) {
         for (const ticket of mappedTickets) {
@@ -707,11 +725,20 @@ function App() {
         }
       }
       knownTicketIds.current = new Set(mappedTickets.map((ticket) => ticket.id));
+      const previousIdeaIds = knownIdeaIds.current;
+      if (previousIdeaIds) {
+        for (const idea of mappedIdeas) {
+          if (!previousIdeaIds.has(idea.rowId)) {
+            addNotification("ticket", "Новая идея", `${idea.id} · ${idea.employee}: ${idea.idea}`, idea.rowId, "idea");
+          }
+        }
+      }
+      knownIdeaIds.current = new Set(mappedIdeas.map((idea) => idea.rowId));
       setTickets(mappedTickets);
       setSelected((current) => current
         ? mappedTickets.find((ticket) => ticket.id === current.id) ?? current
         : current);
-      setIdeas(apiIdeas.map(toUiIdea));
+      setIdeas(mappedIdeas);
       setApiOnline(true);
       if (showMessage) notify("Данные обновлены");
     } catch (error) {
@@ -739,21 +766,38 @@ function App() {
     let active = true;
     const refreshIncomingMessages = async () => {
       try {
-        const conversations = await helpdeskApi.ticketConversations();
+        const [tickets, ideas] = await Promise.all([helpdeskApi.ticketConversations(), helpdeskApi.ideaConversations()]);
         if (!active) return;
         const previous = knownConversationSignatures.current;
-        const next = new Map<number, string>();
-        for (const conversation of conversations) {
+        const next = new Map<string, string>();
+        for (const conversation of tickets) {
           const signature = `${conversation.last_message_id ?? ""}|${conversation.last_message_at}|${conversation.last_sender_type}|${conversation.last_message}`;
-          next.set(conversation.id, signature);
-          if (previous?.has(conversation.id)
-            && previous.get(conversation.id) !== signature
+          const key = `ticket:${conversation.id}`;
+          next.set(key, signature);
+          if (previous?.has(key)
+            && previous.get(key) !== signature
             && conversation.last_sender_type === "employee") {
             addNotification(
               "message",
               "Новое сообщение",
               `${conversation.public_id} · ${conversation.employee}: ${conversation.last_message}`,
               conversation.id,
+            );
+          }
+        }
+        for (const conversation of ideas) {
+          const signature = `${conversation.last_message_id ?? ""}|${conversation.last_message_at}|${conversation.last_sender_type}|${conversation.last_message}`;
+          const key = `idea:${conversation.id}`;
+          next.set(key, signature);
+          if (previous?.has(key)
+            && previous.get(key) !== signature
+            && conversation.last_sender_type === "employee") {
+            addNotification(
+              "message",
+              "Сообщение по идее",
+              `${conversation.public_id} · ${conversation.employee}: ${conversation.last_message}`,
+              conversation.id,
+              "idea",
             );
           }
         }
@@ -802,6 +846,11 @@ function App() {
   function openNotification(item: DeskNotification) {
     markNotificationRead(item.id);
     setNotificationsOpen(false);
+    if (item.entityKind === "idea") {
+      const idea = ideas.find((candidate) => candidate.rowId === item.ticketId);
+      if (idea) openIdea(idea);
+      return;
+    }
     const ticket = tickets.find((candidate) => candidate.id === item.ticketId);
     if (ticket) openTicket(ticket);
   }
@@ -862,7 +911,7 @@ function App() {
 
   async function createIdea(idea: Omit<Idea, "id" | "rowId" | "date" | "time" | "status" | "assignee" | "comment" | "photoCount" | "fileCount">) {
     try {
-      await helpdeskApi.createIdea({
+      const createdResult = await helpdeskApi.createIdea({
         employee: idea.employee,
         city: idea.city,
         department: idea.department,
@@ -872,7 +921,13 @@ function App() {
         priority: ({ Низкий: "Low", Средний: "Medium", Высокий: "High" } as Record<string, string>)[idea.priority] ?? "Medium",
       });
       const apiIdeas = await helpdeskApi.ideas();
-      setIdeas(apiIdeas.map(toUiIdea));
+      const mappedIdeas = apiIdeas.map(toUiIdea);
+      setIdeas(mappedIdeas);
+      const created = mappedIdeas.find((item) => item.rowId === createdResult.id) ?? mappedIdeas[0];
+      if (created) {
+        knownIdeaIds.current?.add(created.rowId);
+        addNotification("ticket", "Новая идея", `${created.id} · ${created.employee}: ${created.idea}`, created.rowId, "idea");
+      }
       setPanel(null);
       notify("Идея создана");
     } catch (error) {
@@ -1186,7 +1241,7 @@ function App() {
                   {!notifications.length && <p className="notification-empty">Новых событий пока нет.</p>}
                   {[...notifications].reverse().map((item) => (
                     <button key={item.id} className={`notification-item ${item.unread ? "unread" : ""}`} onClick={() => openNotification(item)}>
-                      <span className={`notification-item-icon ${item.kind}`}><Icon name={item.kind === "ticket" ? "tickets" : "messages"} size={15} /></span>
+                      <span className={`notification-item-icon ${item.entityKind === "idea" ? "idea" : item.kind}`}><Icon name={item.entityKind === "idea" ? "bulb" : item.kind === "ticket" ? "tickets" : "messages"} size={15} /></span>
                       <span className="notification-item-copy">
                         <strong>{item.title}</strong>
                         <small>{item.description}</small>
@@ -1338,6 +1393,59 @@ function TicketAttachmentGallery({ ticketId, attachments, messageId }: {
   );
 }
 
+function IdeaAttachmentGallery({ ideaId, attachments, messageId }: {
+  ideaId: number;
+  attachments: ApiIdeaAttachment[];
+  messageId: number | null;
+}) {
+  const files = attachments.filter((item) => item.idea_message_id === messageId);
+  const fileSignature = files.map((item) => item.id).join(",");
+  const [media, setMedia] = useState<Record<number, { url?: string; error?: string }>>({});
+
+  useEffect(() => {
+    let active = true;
+    const urls: string[] = [];
+    setMedia({});
+    void Promise.all(files.map(async (file) => {
+      try {
+        const blob = await helpdeskApi.ideaAttachmentBlob(ideaId, file.id);
+        const url = URL.createObjectURL(blob);
+        if (active) {
+          urls.push(url);
+          setMedia((current) => ({ ...current, [file.id]: { url } }));
+        } else URL.revokeObjectURL(url);
+      } catch (error) {
+        if (active) setMedia((current) => ({ ...current, [file.id]: { error: error instanceof Error ? error.message : "Не удалось загрузить файл." } }));
+      }
+    }));
+    return () => {
+      active = false;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [ideaId, fileSignature]);
+
+  if (!files.length) return null;
+  return (
+    <div className="ticket-attachment-gallery" aria-label="Вложения идеи">
+      {files.map((file) => {
+        const item = media[file.id];
+        const isImage = Boolean(file.content_type?.startsWith("image/"));
+        return item?.url && isImage ? (
+          <a key={file.id} className="ticket-attachment-image" href={item.url} target="_blank" rel="noreferrer" title={file.file_name}>
+            <img src={item.url} alt={file.file_name} loading="lazy" />
+          </a>
+        ) : item?.url ? (
+          <a key={file.id} className="ticket-attachment-file" href={item.url} download={file.file_name}>📎 {file.file_name}</a>
+        ) : item?.error ? (
+          <span key={file.id} className="ticket-attachment-error">{file.file_name}: {item.error}</span>
+        ) : (
+          <span key={file.id} className="ticket-attachment-file">Загружаем {file.file_name}…</span>
+        );
+      })}
+    </div>
+  );
+}
+
 type MessengerConversation = {
   key: string;
   kind: "ticket" | "idea";
@@ -1361,6 +1469,7 @@ function MessagesPage() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [messages, setMessages] = useState<MessengerMessage[]>([]);
   const [attachments, setAttachments] = useState<ApiTicketAttachment[]>([]);
+  const [ideaAttachments, setIdeaAttachments] = useState<ApiIdeaAttachment[]>([]);
   const [search, setSearch] = useState("");
   const [listLoading, setListLoading] = useState(true);
   const [chatLoading, setChatLoading] = useState(false);
@@ -1411,11 +1520,13 @@ function MessagesPage() {
     if (selectedKey === null) {
       setMessages([]);
       setAttachments([]);
+      setIdeaAttachments([]);
       return;
     }
     let active = true;
     setMessages([]);
     setAttachments([]);
+    setIdeaAttachments([]);
     setChatLoading(true);
     const [kind, rawId] = selectedKey.split(":");
     const selectedId = Number(rawId);
@@ -1423,13 +1534,19 @@ function MessagesPage() {
       try {
         const [result, attachmentList] = kind === "ticket"
           ? await Promise.all([helpdeskApi.ticketMessages(selectedId), helpdeskApi.ticketAttachments(selectedId)])
-          : [await helpdeskApi.ideaMessages(selectedId), [] as ApiTicketAttachment[]];
+          : await Promise.all([helpdeskApi.ideaMessages(selectedId), helpdeskApi.ideaAttachments(selectedId)]);
         if (active) {
           setMessages((current) => current.length === result.length
             && current.every((message, index) => message.id === result[index].id && message.telegram_status === result[index].telegram_status)
             ? current
             : result);
-          setAttachments((current) => current.map((item) => item.id).join(",") === attachmentList.map((item) => item.id).join(",") ? current : attachmentList);
+          if (kind === "ticket") {
+            setAttachments((current) => current.map((item) => item.id).join(",") === attachmentList.map((item) => item.id).join(",") ? current : attachmentList as ApiTicketAttachment[]);
+            setIdeaAttachments([]);
+          } else {
+            setIdeaAttachments((current) => current.map((item) => item.id).join(",") === attachmentList.map((item) => item.id).join(",") ? current : attachmentList as ApiIdeaAttachment[]);
+            setAttachments([]);
+          }
           setChatError("");
         }
       } catch (error) {
@@ -1553,6 +1670,12 @@ function MessagesPage() {
                   <TicketAttachmentGallery ticketId={selected.id} attachments={attachments} messageId={null} />
                 </section>
               )}
+              {selected.kind === "idea" && ideaAttachments.some((item) => item.idea_message_id === null) && (
+                <section className="messenger-ticket-attachments" aria-label="Вложения к идее">
+                  <strong>Вложения к идее</strong>
+                  <IdeaAttachmentGallery ideaId={selected.id} attachments={ideaAttachments} messageId={null} />
+                </section>
+              )}
               <div ref={messagesContainerRef} className="messenger-thread-messages ticket-chat-messages" aria-live="polite">
                 {chatLoading && <p className="ticket-chat-empty">Загружаем переписку…</p>}
                 {!chatLoading && !messages.length && <p className="ticket-chat-empty">Сообщений пока нет. Напишите сотруднику первое сообщение.</p>}
@@ -1561,6 +1684,7 @@ function MessagesPage() {
                     <div><strong>{message.sender_name}</strong><time>{formatTicketChatTime(message.created_at)}</time></div>
                     <p>{message.body}</p>
                     {selected.kind === "ticket" && <TicketAttachmentGallery ticketId={selected.id} attachments={attachments} messageId={message.id} />}
+                    {selected.kind === "idea" && <IdeaAttachmentGallery ideaId={selected.id} attachments={ideaAttachments} messageId={message.id} />}
                     {message.sender_type === "support" && message.telegram_status === "failed" && <small className="ticket-chat-delivery-error">Не доставлено в Telegram</small>}
                     {message.sender_type === "support" && message.telegram_status === "not_configured" && <small className="ticket-chat-delivery-error">API не настроен для отправки в Telegram</small>}
                   </article>
@@ -2123,7 +2247,7 @@ function IdeasPage({
               return <section className="kanban-column" key={status} onDragOver={(event) => event.preventDefault()} onDrop={() => onDrop(status)}>
                 <header><span><i style={{ background: statusMeta[status].dot }} />{status}</span><em>{columnIdeas.length}</em></header>
                 <div className="kanban-stack">
-                  {columnIdeas.map((idea) => <article className="kanban-card" key={idea.rowId} draggable onDragStart={() => onDragStart(idea.rowId)} onClick={() => onOpen(idea)}>
+                  {columnIdeas.map((idea) => <article className={`kanban-card ${statusMeta[idea.status].tone}`} key={idea.rowId} draggable onDragStart={() => onDragStart(idea.rowId)} onClick={() => onOpen(idea)}>
                     <div className="kanban-top"><strong>{idea.id}</strong><span className={`priority ${idea.priority === "Высокий" ? "high" : ""}`}>{idea.priority}</span></div>
                     <div className="kanban-problem">
                       <small>Предложение</small>
@@ -2163,7 +2287,7 @@ function IdeasPage({
               </thead>
               <tbody>
                 {filtered.map((idea) => (
-                  <tr key={idea.rowId} onClick={() => onOpen(idea)} className="clickable-row">
+                  <tr key={idea.rowId} onClick={() => onOpen(idea)} className={`clickable-row idea-row ${statusMeta[idea.status].tone}`}>
                     <td>
                       <strong className="ticket-id">{idea.id}</strong>
                     </td>
@@ -2270,7 +2394,64 @@ function IdeaPanel({
   onDelete: (id: number) => void;
 }) {
   const [draft, setDraft] = useState(idea);
+  const [events, setEvents] = useState<ApiIdeaEvent[]>([]);
+  const [messages, setMessages] = useState<ApiIdeaMessage[]>([]);
+  const [attachments, setAttachments] = useState<ApiIdeaAttachment[]>([]);
+  const [chatText, setChatText] = useState("");
+  const [chatError, setChatError] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+  const [chatLoading, setChatLoading] = useState(true);
+  const chatMessagesRef = useRef<HTMLDivElement>(null);
   const set = (key: keyof Idea, value: string) => setDraft((current) => ({ ...current, [key]: value }));
+  const hasTelegramId = Boolean(idea.telegram && /(?:ID|идентификатор)\s*:\s*\d+/i.test(idea.telegram));
+  useEffect(() => { if (!editing) setDraft(idea); }, [idea, editing]);
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const [nextEvents, nextMessages, nextAttachments] = await Promise.all([
+          helpdeskApi.ideaEvents(idea.rowId),
+          helpdeskApi.ideaMessages(idea.rowId),
+          helpdeskApi.ideaAttachments(idea.rowId),
+        ]);
+        if (!active) return;
+        setEvents((current) => current.length === nextEvents.length && current.every((item, index) => item.id === nextEvents[index].id) ? current : nextEvents);
+        setMessages((current) => current.length === nextMessages.length && current.every((item, index) => item.id === nextMessages[index].id) ? current : nextMessages);
+        setAttachments((current) => current.map((item) => item.id).join(",") === nextAttachments.map((item) => item.id).join(",") ? current : nextAttachments);
+        setChatError("");
+      } catch (error) {
+        if (active) setChatError(error instanceof Error ? error.message : "Не удалось загрузить данные идеи.");
+      } finally {
+        if (active) setChatLoading(false);
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 5000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [idea.rowId]);
+  useEffect(() => {
+    const container = chatMessagesRef.current;
+    if (container) container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+  }, [messages]);
+  async function sendIdeaChatMessage(event: FormEvent) {
+    event.preventDefault();
+    const body = chatText.trim();
+    if (!body || !hasTelegramId || chatSending) return;
+    setChatSending(true);
+    setChatError("");
+    try {
+      const result = await helpdeskApi.sendIdeaMessage(idea.rowId, body);
+      setMessages((current) => [...current.filter((item) => item.id !== result.message.id), result.message]);
+      setChatText("");
+      if (!result.delivered) setChatError(result.message.telegram_status === "not_configured"
+        ? "Сообщение сохранено. Для доставки в Telegram проверьте настройку бота в Worker API."
+        : "Сообщение сохранено, но не доставлено в Telegram. Проверьте Telegram ID автора.");
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : "Не удалось отправить сообщение.");
+    } finally {
+      setChatSending(false);
+    }
+  }
   async function save() {
     try {
       await onSave(draft);
@@ -2322,6 +2503,48 @@ function IdeaPanel({
               <SelectField label="Ответственный" value={draft.assignee} disabled={!editing} onChange={(value) => set("assignee", value)} options={["Не назначен", "Андрей", "Тёма", "Пентагон"]} />
             </div>
             <DetailField label="Комментарий IT" value={draft.comment} editing={editing} textarea onChange={(value) => set("comment", value)} />
+          </section>
+          <section className="form-section ticket-history-section">
+            <div className="section-heading"><span>04</span><div><h3>История идеи</h3><p>Изменения статуса, приоритета и ответственного</p></div></div>
+            {!events.length && <p className="ticket-chat-empty">История изменений пока пуста.</p>}
+            {!!events.length && <ol className="ticket-history-list">
+              {[...events].reverse().map((event) => (
+                <li key={event.id} className="ticket-history-item">
+                  <span className="ticket-history-dot" />
+                  <div><strong>{ideaEventText(event)}</strong><small>{ticketEventAuthor(event.author_name)}</small></div>
+                  <time>{formatTicketHistoryTime(event.created_at)}</time>
+                </li>
+              ))}
+            </ol>}
+          </section>
+          <section className="form-section ticket-chat-section">
+            <div className="section-heading"><span>05</span><div><h3>Вложения</h3><p>Скриншоты и файлы, приложенные к идее</p></div></div>
+            {!attachments.some((item) => item.idea_message_id === null) && <p className="ticket-chat-empty">К идее пока не прикрепили файлы.</p>}
+            <IdeaAttachmentGallery ideaId={idea.rowId} attachments={attachments} messageId={null} />
+          </section>
+          <section className="form-section ticket-chat-section">
+            <div className="section-heading"><span>06</span><div><h3>Переписка с автором</h3><p>Сообщения будут доставлены автору через Telegram</p></div></div>
+            {!hasTelegramId && <p className="ticket-chat-empty">У этой идеи нет Telegram ID автора. Для новых идей из бота он будет сохраняться автоматически.</p>}
+            <div ref={chatMessagesRef} className="ticket-chat-messages" aria-live="polite">
+              {chatLoading && <p className="ticket-chat-empty">Загружаем переписку…</p>}
+              {!chatLoading && !messages.length && <p className="ticket-chat-empty">Сообщений пока нет. Напишите автору первое сообщение.</p>}
+              {messages.map((message) => (
+                <article key={message.id} className={`ticket-chat-message ${message.sender_type === "support" ? "from-support" : "from-employee"}`}>
+                  <div><strong>{message.sender_name}</strong><time>{formatTicketChatTime(message.created_at)}</time></div>
+                  <p>{message.body}</p>
+                  <IdeaAttachmentGallery ideaId={idea.rowId} attachments={attachments} messageId={message.id} />
+                  {message.sender_type === "support" && message.telegram_status === "failed" && <small className="ticket-chat-delivery-error">Не доставлено в Telegram</small>}
+                  {message.sender_type === "support" && message.telegram_status === "not_configured" && <small className="ticket-chat-delivery-error">Бот не настроен для отправки в Telegram</small>}
+                </article>
+              ))}
+            </div>
+            {chatError && <p className="ticket-chat-error" role="alert">{chatError}</p>}
+            <form className="ticket-chat-composer" onSubmit={sendIdeaChatMessage}>
+              <textarea value={chatText} onChange={(event) => setChatText(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
+                placeholder="Напишите автору идеи…" maxLength={4000} rows={3} disabled={!hasTelegramId || chatSending} />
+              <button className="button primary" type="submit" disabled={!hasTelegramId || !chatText.trim() || chatSending}>{chatSending ? "Отправляем…" : "Отправить"}</button>
+            </form>
           </section>
         </div>
       </aside>

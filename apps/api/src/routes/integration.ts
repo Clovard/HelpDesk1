@@ -25,7 +25,7 @@ integration.use("*", async (context, next) => {
  */
 integration.get("/v1/snapshot", async (context) => {
     const db = context.env.DB;
-    const [generated, tickets, ideas, comments, messages, events, attachments] = await Promise.all([
+    const [generated, tickets, ideas, comments, messages, events, attachments, ideaMessages, ideaEvents, ideaAttachments] = await Promise.all([
         db.prepare("SELECT CURRENT_TIMESTAMP AS generated_at").first<{ generated_at: string }>(),
         db.prepare(`
             SELECT id, public_id, date, time, employee, city, department, system, type,
@@ -61,6 +61,21 @@ integration.get("/v1/snapshot", async (context) => {
             FROM attachments
             ORDER BY id
         `).all(),
+        db.prepare(`
+            SELECT id, idea_id, sender_type, sender_name, body, telegram_status, created_at
+            FROM idea_messages
+            ORDER BY id
+        `).all(),
+        db.prepare(`
+            SELECT id, idea_id, event_type, old_value, new_value, author_name, created_at
+            FROM idea_events
+            ORDER BY id
+        `).all(),
+        db.prepare(`
+            SELECT id, idea_id, idea_message_id, file_name, content_type, file_size, created_at
+            FROM idea_attachments
+            ORDER BY id
+        `).all(),
     ]);
 
     return context.json({
@@ -72,6 +87,9 @@ integration.get("/v1/snapshot", async (context) => {
         ticket_messages: messages.results,
         ticket_events: events.results,
         attachments: attachments.results,
+        idea_messages: ideaMessages.results,
+        idea_events: ideaEvents.results,
+        idea_attachments: ideaAttachments.results,
     });
 });
 

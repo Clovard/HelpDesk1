@@ -62,6 +62,7 @@ export async function sendSupportIdeaMessage(env: Env, ideaId: number, body: str
     }
 
     if (delivered) {
+        await env.DB.prepare("DELETE FROM bot_sessions WHERE chat_id = ?").bind(telegramId).run();
         await env.DB.prepare("DELETE FROM bot_ticket_chats WHERE chat_id = ?").bind(telegramId).run();
         await env.DB.prepare(`INSERT INTO bot_idea_chats (chat_id, idea_id, updated_at)
             VALUES (?, ?, CURRENT_TIMESTAMP)

@@ -2,7 +2,7 @@ import {
 handleStart,
 } from "./handlers/start.handler";
 import { sendHelp } from "./handlers/help.handler";
-import { handleIdeaChatMessage } from "./handlers/idea-chat.handler";
+import { handleIdeaChatCallback, handleIdeaChatMessage, handleMyIdeas } from "./handlers/idea-chat.handler";
 
 import {
 handleMyTickets,
@@ -70,7 +70,8 @@ export default {
                 console.error("Telegram callback acknowledgement failed", error);
             }
             try {
-                const handled = await handleTicketChatCallback(env, update.callback_query);
+                const handled = await handleIdeaChatCallback(env, update.callback_query)
+                    || await handleTicketChatCallback(env, update.callback_query);
                 if (!handled && update.callback_query.message?.chat.id !== undefined) {
                     await sendTelegramMessage(env.BOT_TOKEN, update.callback_query.message.chat.id, "Эта кнопка устарела или больше не поддерживается. Откройте актуальное сообщение и попробуйте ещё раз.");
                 }
@@ -100,11 +101,12 @@ export default {
         }
 
         if (text === MAIN_ACTIONS.help || ["/help", "help", "помощь", "как пользоваться"].includes(normalized)) {
-            const [activeSession, selectedTicket] = await Promise.all([
+            const [activeSession, selectedTicket, selectedIdea] = await Promise.all([
                 env.DB.prepare("SELECT chat_id FROM bot_sessions WHERE chat_id = ?").bind(String(chatId)).first<{ chat_id: string }>(),
                 env.DB.prepare("SELECT chat_id FROM bot_ticket_chats WHERE chat_id = ?").bind(String(chatId)).first<{ chat_id: string }>(),
+                env.DB.prepare("SELECT chat_id FROM bot_idea_chats WHERE chat_id = ?").bind(String(chatId)).first<{ chat_id: string }>(),
             ]);
-            const replyMarkup = activeSession || selectedTicket ? undefined : getMainKeyboard();
+            const replyMarkup = activeSession || selectedTicket || selectedIdea ? undefined : getMainKeyboard();
             await sendHelp(env.BOT_TOKEN, chatId, replyMarkup);
             return new Response("OK");
         }
@@ -113,6 +115,7 @@ export default {
         if (text === "/start") {
             await env.DB.prepare("DELETE FROM bot_sessions WHERE chat_id = ?").bind(String(chatId)).run();
             await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?").bind(String(chatId)).run();
+            await env.DB.prepare("DELETE FROM bot_ticket_chats WHERE chat_id = ?").bind(String(chatId)).run();
             await handleStart(env.BOT_TOKEN, chatId, message.from?.first_name);
             return new Response("OK");
         }
@@ -120,6 +123,24 @@ export default {
             await env.DB.prepare("DELETE FROM bot_sessions WHERE chat_id = ?").bind(String(chatId)).run();
             await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?").bind(String(chatId)).run();
             await sendTelegramMessage(env.BOT_TOKEN, chatId, "Действие отменено. Выберите, что сделать дальше:", getMainKeyboard());
+            return new Response("OK");
+        }
+
+        // Main-menu actions must interrupt an unfinished form or chat instead of being
+        // accidentally consumed as the next answer to that form.
+        if (text && [MAIN_ACTIONS.myIdeas, "Мои идеи", "My Ideas"].includes(text)) {
+            await env.DB.prepare("DELETE FROM bot_sessions WHERE chat_id = ?").bind(String(chatId)).run();
+            await env.DB.prepare("DELETE FROM bot_ticket_chats WHERE chat_id = ?").bind(String(chatId)).run();
+            await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?").bind(String(chatId)).run();
+            await handleMyIdeas(env, chatId, String(message.from?.id ?? chatId));
+            return new Response("OK");
+        }
+
+        if (text && [MAIN_ACTIONS.myTickets, "Мои заявки", "My Tickets"].includes(text)) {
+            await env.DB.prepare("DELETE FROM bot_sessions WHERE chat_id = ?").bind(String(chatId)).run();
+            await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?").bind(String(chatId)).run();
+            await env.DB.prepare("DELETE FROM bot_ticket_chats WHERE chat_id = ?").bind(String(chatId)).run();
+            await handleMyTickets(env, chatId, String(message.from?.id ?? chatId));
             return new Response("OK");
         }
 
@@ -140,20 +161,6 @@ export default {
         );
 
         if (ideaFlowHandled) {
-            return new Response("OK");
-        }
-
-        if (text && [MAIN_ACTIONS.myTickets, "Мои заявки", "My Tickets"].includes(text)) {
-            await env.DB.prepare("DELETE FROM bot_idea_chats WHERE chat_id = ?")
-                .bind(String(chatId)).run();
-            await env.DB.prepare("DELETE FROM bot_ticket_chats WHERE chat_id = ?")
-                .bind(String(chatId)).run();
-            await handleMyTickets(
-            env,
-            chatId,
-            String(message.from?.id ?? chatId),
-            );
-
             return new Response("OK");
         }
 
