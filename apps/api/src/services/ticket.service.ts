@@ -94,7 +94,7 @@ export async function listTickets(env: Env) {
     `
       SELECT *
       FROM tickets
-      ORDER BY created_at DESC
+      ORDER BY COALESCE(closed_at, created_at) DESC, id DES
     `,
     ).all();
 
@@ -266,9 +266,10 @@ authorName = "ИТ-поддержка",
         scale = ?,
         updated_at = CURRENT_TIMESTAMP,
         closed_at = CASE
-          WHEN ? = 'Closed'
-            THEN CURRENT_TIMESTAMP
-          ELSE closed_at
+            WHEN ? = 'Closed' AND status <> 'Closed' THEN CURRENT_TIMESTAMP
+            WHEN ? = 'Closed' AND closed_at IS NULL THEN CURRENT_TIMESTAMP
+            WHEN ? <> 'Closed' THEN NULL
+            ELSE closed_at
         END,
         initiator_acceptance = CASE
           WHEN status <> 'Closed' AND ? = 'Closed' THEN 'pending'
@@ -285,23 +286,25 @@ authorName = "ИТ-поддержка",
     `,
     )
     .bind(
-    nextDate,
-    nextTime,
-    nextEmployee,
-    nextCity,
-    nextDepartment,
-    nextSystem,
-    nextType,
-    nextProblem,
-    nextStatus,
-    nextComment,
-    nextLevel,
-    nextAssignee,
-    nextScale,
-    nextStatus,
-    nextStatus,
-    nextStatus,
-    nextStatus,
+        nextDate,
+        nextTime,
+        nextEmployee,
+        nextCity,
+        nextDepartment,
+        nextSystem,
+        nextType,
+        nextProblem,
+        nextStatus,
+        nextComment,
+        nextLevel,
+        nextAssignee,
+        nextScale,
+        nextStatus, // closed_at: переход в Closed
+        nextStatus, // closed_at: если вдруг closed_at IS NULL
+    nextStatus, // closed_at: переоткрытие (сброс в NULL)
+    nextStatus, // initiator_acceptance (1)
+    nextStatus, // initiator_acceptance (2)
+    nextStatus, // closure_confirmation_token (1)
     closureToken,
     nextStatus,
     closureToken,
