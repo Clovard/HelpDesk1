@@ -29,7 +29,7 @@ async function notifyEmployeeToConfirmClosure(env: Env, ticket: {
 }) {
     if (!env.BOT_TOKEN) return;
     const telegramId = ticket.telegram_user_id
-        ?? /(?:ID|идентификатор)\s*:\s*(\d+)/i.exec(ticket.employee_telegram_id ?? "")?.[1];
+    ?? /(?:ID|идентификатор)\s*:\s*(\d+)/i.exec(ticket.employee_telegram_id ?? "")?.[1];
     if (!telegramId) return;
 
     try {
@@ -91,124 +91,126 @@ export type UpdateTicketInput = {
 
 export async function listTickets(env: Env) {
     const result = await env.DB.prepare(
-    `
-      SELECT *
-      FROM tickets
-      ORDER BY COALESCE(closed_at, created_at) DESC, id DES
-    `,
+        `
+        SELECT *
+        FROM tickets
+        ORDER BY COALESCE(closed_at, created_at) DESC, id DESC
+        `,
     ).all();
 
     return result.results;
 }
 
 export async function getTicketById(
-env: Env,
-id: number,
+    env: Env,
+    id: number,
 ) {
     return env.DB.prepare(
-    `
-      SELECT *
-      FROM tickets
-      WHERE id = ?
-    `,
+        `
+        SELECT *
+        FROM tickets
+        WHERE id = ?
+        `,
     )
     .bind(id)
     .first();
 }
 
 export async function createTicket(
-env: Env,
-input: CreateTicketInput,
+    env: Env,
+    input: CreateTicketInput,
 ) {
     const now = new Date();
 
     const date = now.toISOString().slice(0, 10);
     const time = now.toISOString().slice(11, 19);
     const publicId = `REQ-${crypto.randomUUID()
-    .slice(0, 8)
-    .toUpperCase()}`;
+        .slice(0, 8)
+        .toUpperCase()}`;
 
-    const result = await env.DB.prepare(
-    `
-      INSERT INTO tickets (
-        public_id,
-        date,
-        time,
-        employee,
-        city,
-        department,
-        system,
-        type,
-        problem,
-        status,
-        support_level,
-        assignee,
-        employee_telegram_id,
-        telegram_user_id,
-        scale
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `,
-    )
-    .bind(
-    publicId,
-    date,
-    time,
-    input.employee,
-    input.city ?? null,
-    input.department ?? null,
-    input.system ?? null,
-    input.type ?? null,
-    input.problem,
-    "New",
-    "L1",
-    "Андрей",
-    input.employeeTelegramId ?? null,
-    input.telegramUserId ?? null,
-    input.scale ?? null,
-    )
-    .run();
+        const result = await env.DB.prepare(
+            `
+            INSERT INTO tickets (
+                public_id,
+                date,
+                time,
+                employee,
+                city,
+                department,
+                system,
+                type,
+                problem,
+                status,
+                support_level,
+                assignee,
+                employee_telegram_id,
+                telegram_user_id,
+                scale
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `,
+        )
+        .bind(
+            publicId,
+            date,
+            time,
+            input.employee,
+            input.city ?? null,
+            input.department ?? null,
+            input.system ?? null,
+            input.type ?? null,
+            input.problem,
+            "New",
+            "L1",
+            "Андрей",
+            input.employeeTelegramId ?? null,
+            input.telegramUserId ?? null,
+            input.scale ?? null,
+        )
+        .run();
 
-    const id = Number(result.meta.last_row_id);
-    await createTicketEvent(env, id, "ticket_created", "Заявка создана", input.employee);
+        const id = Number(result.meta.last_row_id);
+        await createTicketEvent(env, id, "ticket_created", "Заявка создана", input.employee);
 
-    return {
-        id,
-        publicId,
-    };
+        return {
+            id,
+            publicId,
+        };
 }
 
 export async function updateTicket(
-env: Env,
-id: number,
-input: UpdateTicketInput,
-authorName = "ИТ-поддержка",
+    env: Env,
+    id: number,
+    input: UpdateTicketInput,
+    authorName = "ИТ-поддержка",
 ) {
     const current = await env.DB.prepare(
-    `
-      SELECT *
-      FROM tickets
-      WHERE id = ?
-    `,
+        `
+        SELECT *
+        FROM tickets
+        WHERE id = ?
+        `,
     )
     .bind(id)
     .first<{
-    public_id: string;
-    date: string;
-    time: string;
-    employee: string;
-    city: string | null;
-    department: string | null;
-    system: string | null;
-    type: string | null;
-    problem: string;
-    status: string;
-    it_comment: string | null;
-    support_level: string | null;
-    assignee: string | null;
-    scale: string | null;
-    telegram_user_id: string | null;
-    employee_telegram_id: string | null;
+        public_id: string;
+        date: string;
+        time: string;
+        employee: string;
+        city: string | null;
+        department: string | null;
+        system: string | null;
+        type: string | null;
+        problem: string;
+        status: string;
+        it_comment: string | null;
+        support_level: string | null;
+        assignee: string | null;
+        scale: string | null;
+        telegram_user_id: string | null;
+        employee_telegram_id: string | null;
+        initiator_acceptance: string | null;
+        closure_confirmation_token: string | null;
     }>();
 
     if (!current) {
@@ -225,12 +227,12 @@ authorName = "ИТ-поддержка",
     const nextProblem = input.problem ?? current.problem;
     const nextStatus = input.status ?? current.status;
     const nextClosureToken = current.status !== "Closed" && nextStatus === "Closed"
-        ? crypto.randomUUID()
-        : null;
+    ? crypto.randomUUID()
+    : null;
     const retryClosureNotification = current.status === "Closed"
-        && nextStatus === "Closed"
-        && current.initiator_acceptance === "pending"
-        && current.closure_confirmation_token === "Closed";
+    && nextStatus === "Closed"
+    && current.initiator_acceptance === "pending"
+    && current.closure_confirmation_token === "Closed";
     const closureToken = nextClosureToken ?? (retryClosureNotification ? crypto.randomUUID() : null);
     const nextComment = input.itComment === undefined ? current.it_comment : input.itComment;
     const currentAssignee = normalizeAssignee(current.assignee);
@@ -248,9 +250,9 @@ authorName = "ИТ-поддержка",
     const nextScale = input.scale === undefined ? current.scale : input.scale;
 
     await env.DB.prepare(
-    `
-      UPDATE tickets
-      SET
+        `
+        UPDATE tickets
+        SET
         date = ?,
         time = ?,
         employee = ?,
@@ -266,23 +268,23 @@ authorName = "ИТ-поддержка",
         scale = ?,
         updated_at = CURRENT_TIMESTAMP,
         closed_at = CASE
-            WHEN ? = 'Closed' AND status <> 'Closed' THEN CURRENT_TIMESTAMP
-            WHEN ? = 'Closed' AND closed_at IS NULL THEN CURRENT_TIMESTAMP
-            WHEN ? <> 'Closed' THEN NULL
-            ELSE closed_at
+        WHEN ? = 'Closed' AND status <> 'Closed' THEN CURRENT_TIMESTAMP
+        WHEN ? = 'Closed' AND closed_at IS NULL THEN CURRENT_TIMESTAMP
+        WHEN ? <> 'Closed' THEN NULL
+        ELSE closed_at
         END,
         initiator_acceptance = CASE
-          WHEN status <> 'Closed' AND ? = 'Closed' THEN 'pending'
-          WHEN ? <> 'Closed' AND initiator_acceptance = 'pending' THEN NULL
-          ELSE initiator_acceptance
-        END,
-        closure_confirmation_token = CASE
-          WHEN status <> 'Closed' AND ? = 'Closed' THEN ?
-          WHEN status = 'Closed' AND ? = 'Closed' AND initiator_acceptance = 'pending' AND closure_confirmation_token = 'Closed' THEN ?
-          WHEN ? <> 'Closed' THEN NULL
-          ELSE closure_confirmation_token
-        END
-      WHERE id = ?
+        WHEN status <> 'Closed' AND ? = 'Closed' THEN 'pending'
+    WHEN ? <> 'Closed' AND initiator_acceptance = 'pending' THEN NULL
+    ELSE initiator_acceptance
+    END,
+    closure_confirmation_token = CASE
+    WHEN status <> 'Closed' AND ? = 'Closed' THEN ?
+    WHEN status = 'Closed' AND ? = 'Closed' AND initiator_acceptance = 'pending' AND closure_confirmation_token = 'Closed' THEN ?
+    WHEN ? <> 'Closed' THEN NULL
+    ELSE closure_confirmation_token
+    END
+    WHERE id = ?
     `,
     )
     .bind(
@@ -301,7 +303,7 @@ authorName = "ИТ-поддержка",
         nextScale,
         nextStatus, // closed_at: переход в Closed
         nextStatus, // closed_at: если вдруг closed_at IS NULL
-    nextStatus, // closed_at: переоткрытие (сброс в NULL)
+        nextStatus, // closed_at: переоткрытие (сброс в NULL)
     nextStatus, // initiator_acceptance (1)
     nextStatus, // initiator_acceptance (2)
     nextStatus, // closure_confirmation_token (1)
@@ -319,11 +321,11 @@ authorName = "ИТ-поддержка",
     // sending Telegram confirmation. This prevents duplicate prompts whose
     // buttons carry a token that was immediately replaced.
     const closureTransitionApplied = closureToken !== null
-        && (await env.DB.prepare(`
-            SELECT 1 AS applied
-            FROM tickets
-            WHERE id = ? AND closure_confirmation_token = ?
-        `).bind(id, closureToken).first<{ applied: number }>())?.applied === 1;
+    && (await env.DB.prepare(`
+    SELECT 1 AS applied
+    FROM tickets
+    WHERE id = ? AND closure_confirmation_token = ?
+    `).bind(id, closureToken).first<{ applied: number }>())?.applied === 1;
 
     if (current.status !== nextStatus && (nextStatus !== "Closed" || closureTransitionApplied)) {
         await createTicketEvent(env, id, "status_changed", nextStatus, authorName, current.status);
@@ -345,10 +347,10 @@ authorName = "ИТ-поддержка",
         await notifyEmployeeToConfirmClosure(env, {
             id,
             public_id: current.public_id,
-            problem: nextProblem,
-            telegram_user_id: current.telegram_user_id,
-            employee_telegram_id: current.employee_telegram_id,
-            closure_confirmation_token: closureToken!,
+                problem: nextProblem,
+                telegram_user_id: current.telegram_user_id,
+                employee_telegram_id: current.employee_telegram_id,
+                closure_confirmation_token: closureToken!,
         });
     }
 
@@ -357,7 +359,7 @@ authorName = "ИТ-поддержка",
 
 export async function deleteTicket(env: Env, id: number) {
     const result = await env.DB.prepare(
-    `DELETE FROM tickets WHERE id = ?`,
+        `DELETE FROM tickets WHERE id = ?`,
     )
     .bind(id)
     .run();
